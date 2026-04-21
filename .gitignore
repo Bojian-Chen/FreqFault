@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+# VS Code
+.vscode/
+
+# 忽略 data 和 log 文件夹下的所有内容
+# data/*
+log/*
+# 保留 .gitkeep 文件
+# !data/.gitkeep
+!log/.gitkeep
+
+*.csv
+*.h5
+*.pth
+*.ckpt
+*.zip
+*.tar.gz
+*.png
+*.pdf
+*.svg
+
+
+
