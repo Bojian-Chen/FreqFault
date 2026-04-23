@@ -86,8 +86,9 @@ class ResampleLength:
 class TimeSeriesAugment:
     """Simple time-series augmentation used only for training data."""
 
-    def __init__(self, jitter_std=0.01, scale_std=0.1, shift_ratio=0.05,
-                 probability=0.5):
+    def __init__(self, methods=None, jitter_std=0.01, scale_std=0.1,
+                 shift_ratio=0.05, probability=0.5):
+        self.methods = set(methods or [])
         self.jitter_std = jitter_std
         self.scale_std = scale_std
         self.shift_ratio = shift_ratio
@@ -123,19 +124,25 @@ class TimeSeriesAugment:
         return torch.roll(x, shifts=shift, dims=-1)
 
     def __call__(self, x):
-        x = self._scale(x)
-        x = self._jitter(x)
-        x = self._shift(x)
+        if "scale" in self.methods:
+            x = self._scale(x)
+        if "jitter" in self.methods:
+            x = self._jitter(x)
+        if "shift" in self.methods:
+            x = self._shift(x)
         return x
 
 
 def build_transform(normalize_per_sample=True, augment=False,
                     jitter_std=0.01, scale_std=0.1, shift_ratio=0.05,
-                    augment_probability=0.5, target_seq_len=0):
+                    augment_probability=0.5, target_seq_len=0,
+                    augment_methods=None):
     transforms = [ToChannelFirst()]
     transforms.append(ResampleLength(target_len=target_seq_len))
-    if augment:
+    augment_methods = list(augment_methods or [])
+    if augment and len(augment_methods) > 0:
         transforms.append(TimeSeriesAugment(
+            methods=augment_methods,
             jitter_std=jitter_std,
             scale_std=scale_std,
             shift_ratio=shift_ratio,

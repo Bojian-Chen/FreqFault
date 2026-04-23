@@ -165,6 +165,7 @@ def build_dataloaders(args, device, data_dir, data_ids):
             shift_ratio=args.shift_ratio,
             augment_probability=args.augment_probability,
             target_seq_len=args.target_seq_len,
+            augment_methods=args.augment_methods,
         )
 
         dataloaders[split] = build_h5_dataloader(
@@ -272,8 +273,12 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids):
         )
     )
     print(
-        "  Data transform: normalize_per_sample=%s train_augment=%s"
-        % (args.normalize_per_sample, args.augment)
+        "  Data transform: normalize_per_sample=%s train_augment=%s augment_methods=%s"
+        % (
+            args.normalize_per_sample,
+            args.augment,
+            ",".join(args.augment_methods) if args.augment_methods else "none",
+        )
     )
     print("  Target seq len: %s" % args.target_seq_len)
     print("  Output: %s" % args.run_dir)

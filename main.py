@@ -9,10 +9,13 @@ def build_parser():
         description="PHMFD pretraining and fine-tuning framework."
     )
 
+    # Run mode and reusable config.
     parser.add_argument("--config", type=str, default="",
                         help="Load defaults from a saved args.yaml file.")
     parser.add_argument("--stage", choices=["pretrain", "finetune", "all"],
                         default="pretrain")
+
+    # Data paths and dataset selection.
     parser.add_argument("--pretrain_data_dir", type=str,
                         default="data/Pretraining")
     parser.add_argument("--finetune_data_dir", type=str,
@@ -24,20 +27,24 @@ def build_parser():
     parser.add_argument("--target_seq_len", type=int, default=1024,
                         help="Resample every sample to this length. Use 0 to keep original length.")
 
+    # Backbone model configuration.
     parser.add_argument("--model_size", choices=["tiny", "small", "base"],
                         default="tiny")
     parser.add_argument("--patch_size", type=int, default=64)
     parser.add_argument("--dropout", type=float, default=0.1)
 
+    # Pretraining objective.
     parser.add_argument("--pretrain_method", choices=["mae", "contrastive"],
                         default="contrastive")
     parser.add_argument("--mask_ratio", type=float, default=0.5)
     parser.add_argument("--temperature", type=float, default=0.07)
 
+    # MAE decoder configuration.
     parser.add_argument("--decoder_embed_dim", type=int, default=128)
     parser.add_argument("--decoder_depth", type=int, default=2)
     parser.add_argument("--decoder_heads", type=int, default=4)
 
+    # Optimization and dataloader settings.
     parser.add_argument("--batch_size", type=int, default=1024)
     parser.add_argument("--pretrain_epochs", type=int, default=5)
     parser.add_argument("--finetune_epochs", type=int, default=20)
@@ -45,6 +52,7 @@ def build_parser():
     parser.add_argument("--weight_decay", type=float, default=1e-5)
     parser.add_argument("--num_workers", type=int, default=16)
 
+    # Data preprocessing and augmentation.
     parser.add_argument("--normalize_per_sample", dest="normalize_per_sample",
                         action="store_true", default=True)
     parser.add_argument("--no_normalize_per_sample",
@@ -52,11 +60,15 @@ def build_parser():
     parser.add_argument("--augment", dest="augment", action="store_true",
                         default=True)
     parser.add_argument("--no_augment", dest="augment", action="store_false")
+    parser.add_argument("--augment_methods", nargs="*", default=["jitter", "shift"],
+                        choices=["jitter", "scale", "shift"],
+                        help="Augmentations to enable for train split.")
     parser.add_argument("--jitter_std", type=float, default=0.01)
     parser.add_argument("--scale_std", type=float, default=0.1)
     parser.add_argument("--shift_ratio", type=float, default=0.05)
     parser.add_argument("--augment_probability", type=float, default=0.5)
 
+    # Checkpoint, output, and runtime settings.
     parser.add_argument("--pretrained_path", type=str, default="")
     parser.add_argument("--output_dir", type=str, default="log")
     parser.add_argument("--seed", type=int, default=42)
@@ -64,6 +76,7 @@ def build_parser():
     parser.add_argument("--precision", choices=["fp32", "fp16", "bf16"],
                         default="fp16")
 
+    # Debugging shortcuts. Use 0 to disable limits.
     parser.add_argument("--limit_train_batches", type=int, default=0,
                         help="Use 0 for all batches. Useful for smoke tests.")
     parser.add_argument("--limit_val_batches", type=int, default=0,
