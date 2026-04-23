@@ -15,10 +15,16 @@ class FullAttention(nn.Module):
         _, S, _, D = values.shape
         scale = self.scale or 1. / sqrt(E)
 
+        output_dtype = queries.dtype
+        queries = queries.float()
+        keys = keys.float()
+        values = values.float()
+
         scores = torch.einsum("blhe,bshe->bhls", queries, keys)
 
         A = self.dropout(torch.softmax(scale * scores, dim=-1))
         V = torch.einsum("bhls,bshd->blhd", A, values)
+        V = V.to(output_dtype)
 
         if self.output_attention:
             return (V.contiguous(), A)

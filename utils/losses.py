@@ -10,6 +10,8 @@ def classification_loss(logits, targets):
 
 
 def masked_mse_loss(pred, target, mask):
+    pred = pred.float()
+    target = target.float()
     loss = (pred - target) ** 2
     loss = loss.mean(dim=-1)
     mask = mask.float()
@@ -30,13 +32,13 @@ class NTXentLoss(nn.Module):
             raise ValueError("contrastive pretraining needs batch_size >= 2")
 
         batch_size = z1.size(0)
-        z1 = F.normalize(z1, dim=1)
-        z2 = F.normalize(z2, dim=1)
+        z1 = F.normalize(z1.float(), dim=1)
+        z2 = F.normalize(z2.float(), dim=1)
         z = torch.cat([z1, z2], dim=0)
 
         logits = torch.matmul(z, z.t()) / self.temperature
         eye = torch.eye(2 * batch_size, device=z.device, dtype=torch.bool)
-        logits = logits.masked_fill(eye, -1e9)
+        logits = logits.masked_fill(eye, torch.finfo(logits.dtype).min)
 
         labels = torch.arange(2 * batch_size, device=z.device)
         labels = (labels + batch_size) % (2 * batch_size)

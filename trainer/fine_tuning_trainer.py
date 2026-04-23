@@ -9,6 +9,9 @@ from utils.checkpoint import load_matching_weights
 from utils.checkpoint import save_checkpoint
 from utils.losses import classification_loss
 from utils.model_summary import print_model_summary
+from utils.precision import autocast_context
+from utils.precision import make_grad_scaler
+from utils.precision import optimizer_step
 from utils.progress import iter_batches
 
 
@@ -46,7 +49,7 @@ def macro_f1_score(targets, preds, num_classes):
 
 
 def _run_epoch(args, model, loader, device, phase, epoch=None,
-               total_epochs=None, optimizer=None):
+               total_epochs=None, optimizer=None, scaler=None):
     is_train = optimizer is not None
     model.train(is_train)
 
@@ -73,14 +76,15 @@ def _run_epoch(args, model, loader, device, phase, epoch=None,
 
         if is_train:
             optimizer.zero_grad(set_to_none=True)
-            logits = model.classify(x)
-            loss = classification_loss(logits, y)
-            loss.backward()
-            optimizer.step()
-        else:
-            with torch.no_grad():
+            with autocast_context(args, device):
                 logits = model.classify(x)
                 loss = classification_loss(logits, y)
+            optimizer_step(loss, optimizer, scaler)
+        else:
+            with torch.no_grad():
+                with autocast_context(args, device):
+                    logits = model.classify(x)
+                    loss = classification_loss(logits, y)
 
         preds = logits.argmax(dim=1)
         batch_size = y.size(0)
@@ -123,6 +127,7 @@ def train_finetuning(args, train_loader, val_loader, test_loader, device,
         lr=args.lr,
         weight_decay=args.weight_decay,
     )
+    scaler = make_grad_scaler(args, device)
 
     best_f1 = -1.0
     best_path = os.path.join(args.finetune_dir, "best_finetune.pt")
@@ -138,6 +143,7 @@ def train_finetuning(args, train_loader, val_loader, test_loader, device,
             epoch=epoch,
             total_epochs=args.finetune_epochs,
             optimizer=optimizer,
+            scaler=scaler,
         )
         val_metrics = _run_epoch(
             args,

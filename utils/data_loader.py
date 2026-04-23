@@ -3,6 +3,7 @@ import os
 import h5py
 import numpy as np
 import torch
+import torch.nn.functional as F
 from torch.utils.data import DataLoader
 from torch.utils.data import Dataset
 
@@ -58,6 +59,30 @@ class PerSampleNormalize:
         return (x - mean) / std.clamp_min(self.eps)
 
 
+class ResampleLength:
+    """Resample a [channel, length] sample to a fixed sequence length."""
+
+    def __init__(self, target_len):
+        self.target_len = target_len
+
+    def __call__(self, x):
+        if self.target_len <= 0:
+            return x
+
+        current_len = x.shape[-1]
+        if current_len == self.target_len:
+            return x
+
+        x = x.unsqueeze(0)
+        x = F.interpolate(
+            x,
+            size=self.target_len,
+            mode="linear",
+            align_corners=False,
+        )
+        return x.squeeze(0).contiguous()
+
+
 class TimeSeriesAugment:
     """Simple time-series augmentation used only for training data."""
 
@@ -106,8 +131,9 @@ class TimeSeriesAugment:
 
 def build_transform(normalize_per_sample=True, augment=False,
                     jitter_std=0.01, scale_std=0.1, shift_ratio=0.05,
-                    augment_probability=0.5):
+                    augment_probability=0.5, target_seq_len=0):
     transforms = [ToChannelFirst()]
+    transforms.append(ResampleLength(target_len=target_seq_len))
     if augment:
         transforms.append(TimeSeriesAugment(
             jitter_std=jitter_std,
@@ -220,7 +246,8 @@ class MultiH5Dataset(Dataset):
     """Combine several x/y H5 files into one dataset."""
 
     def __init__(self, h5_paths, transform=None, target_transform=None,
-                 as_tensor=True, return_index=False, strict_keys=False):
+                 as_tensor=True, return_index=False, strict_keys=False,
+                 check_same_shape=True):
         if len(h5_paths) == 0:
             raise ValueError("h5_paths is empty")
 
@@ -251,7 +278,8 @@ class MultiH5Dataset(Dataset):
         self.x_dtype = first_dataset.x_dtype
         self.y_dtype = first_dataset.y_dtype
 
-        self._check_same_shape()
+        if check_same_shape:
+            self._check_same_shape()
 
     def _check_same_shape(self):
         for dataset in self.datasets:
@@ -293,8 +321,13 @@ class MultiH5Dataset(Dataset):
 
 def build_h5_dataloader(h5_path, batch_size=64, shuffle=False, num_workers=0,
                         drop_last=False, pin_memory=False, **dataset_kwargs):
+    check_same_shape = dataset_kwargs.pop("check_same_shape", True)
     if isinstance(h5_path, (list, tuple)):
-        dataset = MultiH5Dataset(h5_path, **dataset_kwargs)
+        dataset = MultiH5Dataset(
+            h5_path,
+            check_same_shape=check_same_shape,
+            **dataset_kwargs
+        )
     else:
         dataset = H5Dataset(h5_path, **dataset_kwargs)
 

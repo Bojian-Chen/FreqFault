@@ -8,6 +8,9 @@ from model.model_unifault import Transformer_bkbone
 from utils.checkpoint import save_checkpoint
 from utils.losses import NTXentLoss
 from utils.model_summary import print_model_summary
+from utils.precision import autocast_context
+from utils.precision import make_grad_scaler
+from utils.precision import optimizer_step
 from utils.progress import iter_batches
 
 
@@ -39,7 +42,8 @@ def _compute_loss(args, model, criterion, x):
     return criterion(z1, z2)
 
 
-def _run_epoch(args, model, loader, device, epoch, total_epochs, optimizer=None):
+def _run_epoch(args, model, loader, device, epoch, total_epochs,
+               optimizer=None, scaler=None):
     is_train = optimizer is not None
     model.train(is_train)
     criterion = NTXentLoss(args.temperature)
@@ -54,12 +58,13 @@ def _run_epoch(args, model, loader, device, epoch, total_epochs, optimizer=None)
 
         if is_train:
             optimizer.zero_grad(set_to_none=True)
-            loss = _compute_loss(args, model, criterion, x)
-            loss.backward()
-            optimizer.step()
+            with autocast_context(args, device):
+                loss = _compute_loss(args, model, criterion, x)
+            optimizer_step(loss, optimizer, scaler)
         else:
             with torch.no_grad():
-                loss = _compute_loss(args, model, criterion, x)
+                with autocast_context(args, device):
+                    loss = _compute_loss(args, model, criterion, x)
 
         total_loss += loss.detach().item()
         total_batches += 1
@@ -85,6 +90,7 @@ def train_pretraining(args, train_loader, val_loader, device):
         lr=args.lr,
         weight_decay=args.weight_decay,
     )
+    scaler = make_grad_scaler(args, device)
 
     best_loss = float("inf")
     best_path = os.path.join(args.pretrain_dir, "best_pretrain.pt")
@@ -99,6 +105,7 @@ def train_pretraining(args, train_loader, val_loader, device):
             epoch,
             args.pretrain_epochs,
             optimizer,
+            scaler,
         )
 
         if val_loader is not None:
