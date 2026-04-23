@@ -1,0 +1,214 @@
+import os
+
+import numpy as np
+import torch
+
+from model.model_unifault import Transformer_bkbone
+from utils.checkpoint import load_checkpoint
+from utils.checkpoint import load_matching_weights
+from utils.checkpoint import save_checkpoint
+from utils.losses import classification_loss
+from utils.model_summary import print_model_summary
+from utils.progress import iter_batches
+
+
+def _batch_to_xy(batch, device):
+    if isinstance(batch, dict):
+        x = batch["x"]
+        y = batch["y"]
+    else:
+        x, y = batch[:2]
+
+    x = x.float().to(device)
+    y = y.to(device)
+    if y.ndim > 1:
+        y = y.argmax(dim=1)
+    return x, y.long()
+
+
+def macro_f1_score(targets, preds, num_classes):
+    f1_scores = []
+    for class_id in range(num_classes):
+        pred_is_class = preds == class_id
+        target_is_class = targets == class_id
+
+        tp = np.logical_and(pred_is_class, target_is_class).sum()
+        fp = np.logical_and(pred_is_class, np.logical_not(target_is_class)).sum()
+        fn = np.logical_and(np.logical_not(pred_is_class), target_is_class).sum()
+
+        denominator = 2 * tp + fp + fn
+        if denominator == 0:
+            f1_scores.append(0.0)
+        else:
+            f1_scores.append((2 * tp) / denominator)
+
+    return float(np.mean(f1_scores))
+
+
+def _run_epoch(args, model, loader, device, phase, epoch=None,
+               total_epochs=None, optimizer=None):
+    is_train = optimizer is not None
+    model.train(is_train)
+
+    total_loss = 0.0
+    total_samples = 0
+    total_correct = 0
+    all_preds = []
+    all_targets = []
+
+    if phase == "train":
+        limit = args.limit_train_batches
+    elif phase == "test":
+        limit = args.limit_test_batches
+    else:
+        limit = args.limit_val_batches
+
+    if phase == "test":
+        description = "Finetune test"
+    else:
+        description = "Finetune %s %03d/%03d" % (phase, epoch, total_epochs)
+
+    for _, batch, progress_bar in iter_batches(loader, limit, description):
+        x, y = _batch_to_xy(batch, device)
+
+        if is_train:
+            optimizer.zero_grad(set_to_none=True)
+            logits = model.classify(x)
+            loss = classification_loss(logits, y)
+            loss.backward()
+            optimizer.step()
+        else:
+            with torch.no_grad():
+                logits = model.classify(x)
+                loss = classification_loss(logits, y)
+
+        preds = logits.argmax(dim=1)
+        batch_size = y.size(0)
+        total_loss += loss.detach().item() * batch_size
+        total_samples += batch_size
+        total_correct += (preds == y).sum().item()
+        all_preds.append(preds.detach().cpu())
+        all_targets.append(y.detach().cpu())
+        progress_bar.set_postfix(
+            loss="%.4f" % (total_loss / total_samples),
+            acc="%.4f" % (total_correct / total_samples),
+        )
+
+    if total_samples == 0:
+        raise RuntimeError("No batches were processed during fine-tuning")
+
+    preds_np = torch.cat(all_preds).numpy()
+    targets_np = torch.cat(all_targets).numpy()
+    return {
+        "loss": total_loss / total_samples,
+        "accuracy": total_correct / total_samples,
+        "macro_f1": macro_f1_score(targets_np, preds_np, args.num_classes),
+    }
+
+
+def train_finetuning(args, train_loader, val_loader, test_loader, device,
+                     pretrained_path=""):
+    model = Transformer_bkbone(args).to(device)
+    print_model_summary(
+        model,
+        name="fine-tuning",
+        save_path=os.path.join(args.finetune_dir, "model_summary.txt"),
+    )
+
+    if pretrained_path:
+        load_matching_weights(model, pretrained_path, map_location=device)
+
+    optimizer = torch.optim.AdamW(
+        model.parameters(),
+        lr=args.lr,
+        weight_decay=args.weight_decay,
+    )
+
+    best_f1 = -1.0
+    best_path = os.path.join(args.finetune_dir, "best_finetune.pt")
+    last_path = os.path.join(args.finetune_dir, "last_finetune.pt")
+
+    for epoch in range(1, args.finetune_epochs + 1):
+        train_metrics = _run_epoch(
+            args,
+            model,
+            train_loader,
+            device,
+            phase="train",
+            epoch=epoch,
+            total_epochs=args.finetune_epochs,
+            optimizer=optimizer,
+        )
+        val_metrics = _run_epoch(
+            args,
+            model,
+            val_loader,
+            device,
+            phase="val",
+            epoch=epoch,
+            total_epochs=args.finetune_epochs,
+        )
+
+        print(
+            "Finetune epoch %03d/%03d | "
+            "train_loss %.6f acc %.4f f1 %.4f | "
+            "val_loss %.6f acc %.4f f1 %.4f"
+            % (
+                epoch,
+                args.finetune_epochs,
+                train_metrics["loss"],
+                train_metrics["accuracy"],
+                train_metrics["macro_f1"],
+                val_metrics["loss"],
+                val_metrics["accuracy"],
+                val_metrics["macro_f1"],
+            )
+        )
+
+        save_checkpoint(
+            last_path,
+            model,
+            optimizer=optimizer,
+            epoch=epoch,
+            metric=val_metrics["macro_f1"],
+            args=args,
+        )
+        if val_metrics["macro_f1"] > best_f1:
+            best_f1 = val_metrics["macro_f1"]
+            save_checkpoint(
+                best_path,
+                model,
+                optimizer=optimizer,
+                epoch=epoch,
+                metric=val_metrics["macro_f1"],
+                args=args,
+            )
+
+    checkpoint = load_checkpoint(best_path, map_location=device)
+    model.load_state_dict(checkpoint["model"])
+
+    if test_loader is not None:
+        test_metrics = _run_epoch(
+            args,
+            model,
+            test_loader,
+            device,
+            phase="test",
+        )
+        print(
+            "Test | loss %.6f acc %.4f f1 %.4f"
+            % (
+                test_metrics["loss"],
+                test_metrics["accuracy"],
+                test_metrics["macro_f1"],
+            )
+        )
+    else:
+        test_metrics = {}
+
+    return {
+        "best_path": best_path,
+        "last_path": last_path,
+        "best_val_f1": best_f1,
+        "test_metrics": test_metrics,
+    }

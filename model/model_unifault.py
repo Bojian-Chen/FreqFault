@@ -1,214 +1,142 @@
-import pytorch_lightning as L
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from einops import rearrange
-from timm.models.layers import DropPath
 
-from .Transformer_utils import FullAttention, AttentionLayer, Encoder, EncoderLayer, random_masking
+from .Transformer_utils import AttentionLayer
+from .Transformer_utils import Encoder
+from .Transformer_utils import EncoderLayer
+from .Transformer_utils import FullAttention
 
 
-# ------------ AUGMENTATIONS for Contrastive learning -------------------
 def time_shift(x, shift_ratio=0.2):
-    if len(x.shape) == 2:
-        x = x.unsqueeze(0)
-    signal_length = x.shape[2]
-    shift = int(signal_length * shift_ratio)
-    shifted_sample = torch.cat((x[:, :, signal_length - shift:], x[:, :, :signal_length - shift]), dim=2)
-    return shifted_sample
+    shift = int(x.shape[-1] * shift_ratio)
+    if shift <= 0:
+        return x.clone()
+    return torch.cat([x[:, :, -shift:], x[:, :, :-shift]], dim=-1)
 
 
 def scaling_with_jitter(x, sigma=0.05):
-    factor = torch.normal(mean=1., std=sigma, size=(x.shape[0], x.shape[2])).cuda()
-    ai = []
-    for i in range(x.shape[1]):
-        xi = x[:, i, :]
-        ai.append((xi * factor[:, :]).unsqueeze(1))
-    return torch.cat((ai), dim=1)
+    factor = torch.normal(
+        mean=1.0,
+        std=sigma,
+        size=x.shape,
+        device=x.device,
+        dtype=x.dtype,
+    )
+    return x * factor
 
 
-# ------------------------------------------------------------------------
+class PatchEmbed(nn.Module):
+    """Split each channel into patches and project patches to embeddings."""
 
-
-# ------------ Transformer design ----------------------------------------
-
-
-
-class PatchEmbed(L.LightningModule):
-    def __init__(self, seq_len, patch_size=16, stride=16, embed_dim=768):
+    def __init__(self, seq_len, patch_size=16, stride=16, embed_dim=128):
         super().__init__()
+        if stride != patch_size:
+            raise ValueError("This simple implementation expects stride == patch_size")
+        if seq_len % patch_size != 0:
+            raise ValueError(
+                "seq_len (%d) must be divisible by patch_size (%d)"
+                % (seq_len, patch_size)
+            )
 
-        num_patches = int((seq_len - patch_size) / stride + 1)
-        self.num_patches = num_patches
-
-        self.kernel = patch_size
-        self.stride = patch_size
+        self.seq_len = seq_len
+        self.patch_size = patch_size
+        self.stride = stride
+        self.num_patches = seq_len // patch_size
         self.input_layer = nn.Linear(patch_size, embed_dim)
 
+    def patchify(self, x):
+        if x.ndim != 3:
+            raise ValueError("Expected input shape [B, C, L], got %s"
+                             % (tuple(x.shape),))
+        if x.shape[-1] != self.seq_len:
+            raise ValueError(
+                "Input sequence length is %d, but model was built for %d"
+                % (x.shape[-1], self.seq_len)
+            )
+
+        patches = x.unfold(dimension=-1, size=self.patch_size, step=self.stride)
+        patches = patches.contiguous()
+        batch_size, num_channels, num_patches, patch_size = patches.shape
+        return patches.view(batch_size * num_channels, num_patches, patch_size)
+
     def forward(self, x):
-        x = x.unfold(dimension=-1, size=self.kernel, step=self.stride)
-        x = rearrange(x, 'b m n p -> (b m) n p')
-        x_out = self.input_layer(x)
-        return x_out
+        patches = self.patchify(x)
+        return self.input_layer(patches)
 
 
-
-class Transformer_bkbone(L.LightningModule):
+class Transformer_bkbone(nn.Module):
     def __init__(self, args):
         super().__init__()
         self.args = args
+        self.num_channels = int(args.num_channels)
+        self.embed_dim = int(args.embed_dim)
+
         self.patch_embed = PatchEmbed(
-            seq_len=args.seq_len, patch_size=args.patch_size, stride=args.patch_size, embed_dim=args.embed_dim
+            seq_len=int(args.seq_len),
+            patch_size=int(args.patch_size),
+            stride=int(args.patch_size),
+            embed_dim=self.embed_dim,
         )
 
         num_patches = self.patch_embed.num_patches
+        self.pos_embed = nn.Parameter(torch.zeros(1, num_patches, self.embed_dim))
+        self.pos_drop = nn.Dropout(p=float(args.dropout))
 
-        self.pos_embed = nn.Parameter(torch.zeros(1, num_patches, args.embed_dim), requires_grad=True)
-        self.pos_drop = nn.Dropout(p=args.dropout)
-
-        # lora_rank = None
-        # lora_alpha = 16
         self.encoder = Encoder(
             [
                 EncoderLayer(
                     AttentionLayer(
-                        FullAttention(False, 1, attention_dropout=args.dropout,
-                                      output_attention=False), args.embed_dim, args.heads),
-                    args.embed_dim,
-                    4 * args.embed_dim,
-                    dropout=args.dropout,
-                    activation='gelu'
-                ) for _ in range(args.depth)
+                        FullAttention(
+                            False,
+                            1,
+                            attention_dropout=float(args.dropout),
+                            output_attention=False,
+                        ),
+                        self.embed_dim,
+                        int(args.heads),
+                    ),
+                    self.embed_dim,
+                    4 * self.embed_dim,
+                    dropout=float(args.dropout),
+                    activation="gelu",
+                )
+                for _ in range(int(args.depth))
             ],
-            norm_layer=torch.nn.LayerNorm(args.embed_dim)
+            norm_layer=nn.LayerNorm(self.embed_dim),
         )
 
-        self.input_layer = nn.Linear(args.patch_size, args.embed_dim)
-        self.pretrain_head = nn.Linear(args.embed_dim, args.patch_size)
-
-        # Classifier head
-        self.head = nn.Linear(args.embed_dim, args.num_classes)
+        self.head = nn.Linear(self.embed_dim, int(args.num_classes))
+        nn.init.trunc_normal_(self.pos_embed, std=0.02)
 
     def forward(self, x):
+        batch_size = x.shape[0]
         x_patch = self.patch_embed(x)
-        # x: [Batch * Channel, num of Patches, Embed_dim]
         x_patch = x_patch + self.pos_embed
-        # x: [Batch * Channel, num of Patches, Embed_dim]
         x_patch = self.pos_drop(x_patch)
-        # x: [Batch * Channel, num of Patches, Embed_dim]
-        features, _ = self.encoder(x_patch)
-        # x: [Batch * Channel, num of Patches, Embed_dim] --> [Batch, Channel * num_patches, Embed_dim]
-        features = torch.reshape(features, (-1, self.args.num_channels * features.shape[-2], features.shape[-1]))
 
+        features, _ = self.encoder(x_patch)
+        features = features.reshape(
+            batch_size,
+            self.num_channels * self.patch_embed.num_patches,
+            self.embed_dim,
+        )
         return features
 
-    def cl_pretrain(self, x):  # Contrastive-based pretraining
+    def predict(self, features):
+        features_flat = features.mean(dim=1)
+        return self.head(features_flat)
+
+    def classify(self, x):
+        return self.predict(self.forward(x))
+
+    def cl_pretrain(self, x):
         x_aug1 = time_shift(x)
         x_aug2 = scaling_with_jitter(x, sigma=0.2)
 
         features1 = self.forward(x_aug1)
         features2 = self.forward(x_aug2)
-        features1 = self.predict(features1)
-        features2 = self.predict(features2)
+        z1 = self.predict(features1)
+        z2 = self.predict(features2)
 
-        features1 = F.normalize(features1, dim=1)
-        features2 = F.normalize(features2, dim=1)
-
-        return features1, features2
-
-    def reconstruct(self, x, mask_ratio=0.5):  # Reconstruction-based pretraining
-        x_patch = self.patch_embed(x)  # [B, N, D]
-        B, N, D = x_patch.shape
-
-        x_patch = x_patch + self.pos_embed[:, :N, :]
-        x_patch = self.pos_drop(x_patch)
-
-        len_keep = int(N * (1 - mask_ratio))
-        noise = torch.rand(B, N, device=x.device)
-        ids_shuffle = torch.argsort(noise, dim=1)
-        ids_restore = torch.argsort(ids_shuffle, dim=1)
-
-        ids_keep = ids_shuffle[:, :len_keep]
-        x_visible = torch.gather(x_patch, dim=1, index=ids_keep.unsqueeze(-1).expand(-1, -1, D))
-
-        encoded, _ = self.encoder(x_visible)
-
-        # Insert mask tokens
-        mask_tokens = torch.zeros(B, N - len_keep, D, device=x.device)
-        x_full = torch.cat([encoded, mask_tokens], dim=1)
-        x_full = torch.gather(x_full, dim=1, index=ids_restore.unsqueeze(-1).expand(-1, -1, D))
-
-        # Predict and calculate loss
-        pred_patches = self.pretrain_head(x_full)  # [B, N, patch_size]
-        target_patches = self.patch_embed.embed(x).view(B, N, -1)
-
-        loss = (pred_patches - target_patches) ** 2
-        loss = loss.mean(dim=-1)
-
-        mask = torch.ones([B, N], device=x.device)
-        mask.scatter_(1, ids_keep, 0)
-        loss = (loss * mask).sum() / mask.sum()
-
-        return loss
-
-    def predict(self, features):
-        features_flat = features.mean(1)
-        predictions = self.head(features_flat).squeeze()
-        return predictions
-
-    # def pretrain(self, x):
-    #     """
-    #     Steps:
-    #     1- Patchify the input: x[Batch, Channel, Length] --> x[Batch, Channel, num of Patches, Patch Len]
-    #     2- Masking the input: x[Batch, Channel, num of Patches, Patch Len] --> x_masked[Batch, num of Patches, Channel, Patch Len]
-    #     3- Converting the input to the embedding space: x_masked[Batch, num of Patches, Channel, Patch Len] --> x_patch[Batch, num of Patches, Channel, Embed_dim]
-    #     4- Combine the batch with channel dimension: x_patch[Batch, num of Patches, Channel, Embed_dim] --> x_patch[Batch * Channel, num of Patches, Embed_dim]
-    #     5- Applying the Transformer Encoder on Masked: x_masked[Batch * Channel, num of Patches, Embed_dim] --> x_masked[Batch * Channel, num of Patches, Embed_dim]
-    #     6- Decouple the Batch dim and channel dim: x_masked[Batch * Channel, num of Patches, Embed_dim] --> x_masked[Batch, Channel, num of Patches, Embed_dim]
-    #     6- Convert the Encoder output to the Patched input space: x_masked[Batch, num of Patches, Channel, Embed_dim] --> x_masked[Batch, Channel, num of Patches, Patch Len]
-    #     7- Loss between Patchified input and the reconstructed output:
-
-    #     """
-    #     # Patchify the input:
-    #     # X: [Batch, Channel, Length] --> x: [Batch, Channel, num of Patches, Patch Len]
-    #     num_channels = x.shape[1]
-
-    #     x_patch = x.unfold(dimension=-1, size=self.args.patch_size, step=self.args.patch_size)
-
-    #     # Rearrange
-    #     # x: [Batch, Channel, num of Patches, Patch Len]--> x:[Batch, num of Patches, Channel, Patch Len]
-    #     x_to_mask = rearrange(x_patch, 'b c p l -> b p c l')
-
-    #     # Masking Should be applied on the original input after patching it but before the embedding layer
-    #     # x_masked: [Batch, num of Patches, Channel, Patch Len]
-    #     x_masked, _, self.mask, _ = random_masking(x_to_mask, mask_ratio=self.args.masking_ratio)
-    #     self.mask = self.mask.bool()  # mask: [bs x num_patch x n_vars]
-
-    #     # Embedding the input: x_masked:
-    #     # [Batch, num of Patches, Channel, Patch Len] --> x_embed: [Batch, num of Patches, Channel, Embed_dim]
-    #     x_embed = self.input_layer(x_masked)
-
-    #     # Combine the batch with channel dimension:
-    #     # x_patch[Batch, num of Patches, Channel, Embed_dim] --> x_patch[Batch * Channel, num of Patches, Embed_dim]
-    #     x_embed = rearrange(x_embed, 'b p c d -> (b c) p d')
-
-    #     # Applying the Transformer Encoder on Masked: ]
-    #     enc_out, _ = self.encoder(x_embed)
-
-    #     # Decouple the Batch dim and channel dim:
-    #     # x_masked[Batch * Channel, num of Patches, Embed_dim] --> x_masked[Batch, Channel, num of Patches, Embed_dim]
-    #     enc_out = rearrange(enc_out, '(b c) p d -> b c p d', c=num_channels)
-
-    #     # Convert out from embedding space to the original space:
-    #     # enc_out[Batch, Channel, num of Patches, Embed_dim] --> x_hat[Batch, Channel, num of Patches, Patch Len]
-    #     # select whether will use input space or embedding space
-    #     # if self.args.reconstruct_type == 'input':
-    #     # reconstruct the embedding to input space
-    #     prediction = self.pretrain_head(enc_out)
-    #     target = x_patch
-
-    #     # # use the predictions in the space embeddings
-    #     # prediction = enc_out
-    #     # target = self.input_layer(x_patch)
-
-    #     return prediction, target
+        return F.normalize(z1, dim=1), F.normalize(z2, dim=1)

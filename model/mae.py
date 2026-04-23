@@ -1,116 +1,132 @@
+import math
+
 import torch
 import torch.nn as nn
-from functools import partial
-from .model import Transformer_bkbone  # Load encoder from this module
 
-# Sin-cos 1D positional embedding (simple implementation)
-def get_1d_sincos_pos_embed(embed_dim, num_patches, cls_token=True):
+from utils.losses import masked_mse_loss
+from .model_unifault import Transformer_bkbone
+
+
+def get_1d_sincos_pos_embed(embed_dim, num_patches):
     position = torch.arange(num_patches, dtype=torch.float32).unsqueeze(1)
-    div_term = torch.exp(torch.arange(0, embed_dim, 2).float() * -(torch.log(torch.tensor(10000.0)) / embed_dim))
+    div_term = torch.exp(
+        torch.arange(0, embed_dim, 2, dtype=torch.float32)
+        * -(math.log(10000.0) / embed_dim)
+    )
+
     pe = torch.zeros(num_patches, embed_dim)
     pe[:, 0::2] = torch.sin(position * div_term)
-    pe[:, 1::2] = torch.cos(position * div_term)
-    if cls_token:
-        pe = torch.cat([torch.zeros([1, embed_dim]), pe], dim=0)
-    return pe
+    pe[:, 1::2] = torch.cos(position * div_term[:pe[:, 1::2].shape[1]])
+    return pe.unsqueeze(0)
+
 
 class MaskedAutoencoderTimeSeries(nn.Module):
+    """Masked autoencoder for channel-wise time-series patches."""
+
     def __init__(self, args):
         super().__init__()
+        self.args = args
         self.encoder = Transformer_bkbone(args)
-        mlp_ratio = 4
-        self.decoder_embed = nn.Linear(args.embed_dim, args.decoder_embed_dim)
-        self.mask_token = nn.Parameter(torch.zeros(1, 1, args.decoder_embed_dim))
-        self.decoder_pos_embed = nn.Parameter(torch.zeros(1, self.encoder.patch_embed.num_patches + 1, args.decoder_embed_dim), requires_grad=False)
+        self.mask_ratio = float(args.mask_ratio)
+
+        if self.mask_ratio <= 0 or self.mask_ratio >= 1:
+            raise ValueError("mask_ratio must be in (0, 1)")
+
+        num_patches = self.encoder.patch_embed.num_patches
+        if num_patches < 2:
+            raise ValueError("MAE pretraining needs at least two patches")
+
+        decoder_embed_dim = int(args.decoder_embed_dim)
+        decoder_depth = int(args.decoder_depth)
+        decoder_heads = int(args.decoder_heads)
+
+        self.decoder_embed = nn.Linear(args.embed_dim, decoder_embed_dim)
+        self.mask_token = nn.Parameter(torch.zeros(1, 1, decoder_embed_dim))
+        self.decoder_pos_embed = nn.Parameter(
+            torch.zeros(1, num_patches, decoder_embed_dim),
+            requires_grad=False,
+        )
 
         self.decoder_blocks = nn.ModuleList([
             nn.TransformerEncoderLayer(
-                args.decoder_embed_dim, 
-                args.decoder_num_heads, 
-                int(args.decoder_embed_dim * mlp_ratio), 
-                dropout = 0.3,
-                batch_first=True)
-            for _ in range(args.decoder_depth)])
-        self.decoder_norm = nn.LayerNorm(args.decoder_embed_dim)
-        self.decoder_pred = nn.Linear(args.decoder_embed_dim, args.patch_size * args.num_channels)
+                d_model=decoder_embed_dim,
+                nhead=decoder_heads,
+                dim_feedforward=4 * decoder_embed_dim,
+                dropout=float(args.dropout),
+                activation="gelu",
+                batch_first=True,
+            )
+            for _ in range(decoder_depth)
+        ])
+        self.decoder_norm = nn.LayerNorm(decoder_embed_dim)
+        self.decoder_pred = nn.Linear(decoder_embed_dim, int(args.patch_size))
 
         self.initialize_weights()
 
     def initialize_weights(self):
-        self.decoder_pos_embed.data.copy_(get_1d_sincos_pos_embed(self.decoder_pos_embed.shape[-1], self.encoder.patch_embed.num_patches, cls_token=True))
+        pos_embed = get_1d_sincos_pos_embed(
+            self.decoder_pos_embed.shape[-1],
+            self.decoder_pos_embed.shape[1],
+        )
+        self.decoder_pos_embed.data.copy_(pos_embed)
         nn.init.normal_(self.mask_token, std=0.02)
 
-    def patchify(self, ts):
-        p = self.encoder.args.patch_size
-        N, C, L = ts.shape
-        ts = ts.reshape(N, C, L // p, p).permute(0, 2, 1, 3).reshape(N, L // p, C * p)
-        return ts
+    def random_masking(self, patches):
+        batch_size, num_patches, patch_size = patches.shape
+        len_keep = int(num_patches * (1 - self.mask_ratio))
+        len_keep = max(1, min(len_keep, num_patches - 1))
 
-    def unpatchify(self, x):
-        p = self.encoder.args.patch_size
-        N, L_p, D = x.shape
-        C = D // p
-        ts = x.reshape(N, L_p, C, p).permute(0, 2, 1, 3).reshape(N, C, L_p * p)
-        return ts
-
-    def forward_decoder(self, x, ids_restore):
-        x = self.decoder_embed(x)
-        mask_tokens = self.mask_token.repeat(x.size(0), ids_restore.size(1) + 1 - x.size(1), 1)
-        x_ = torch.cat([x[:, 1:, :], mask_tokens], dim=1)
-        x_ = torch.gather(x_, 1, ids_restore.unsqueeze(-1).repeat(1, 1, x.size(2)))
-        x = torch.cat([x[:, :1, :], x_], dim=1)
-        x = x + self.decoder_pos_embed
-        for blk in self.decoder_blocks:
-            x = blk(x)
-        x = self.decoder_norm(x)
-        x = self.decoder_pred(x)
-        return x[:, 1:, :]
-
-    # def forward_loss(self, ts, pred, mask):
-    #     target = self.patchify(ts)
-    #     loss = (pred - target) ** 2
-    #     loss = loss.mean(dim=-1)
-    #     loss = (loss * mask).sum() / mask.sum()
-    #     return loss
-
-    def forward(self, ts):
-        # ts: [B, C, L]
-        B, C, L = ts.shape
-        p = self.encoder.args.patch_size
-        N = L // p  # number of patches
-
-        # ---- Patchify ----
-        x = self.patchify(ts)  # [B, N, C*p]
-
-        # ---- Random Masking ----
-        len_keep = int(N * (1 - self.encoder.args.masking_ratio))
-        noise = torch.rand(B, N, device=ts.device)  # [B, N]
+        noise = torch.rand(batch_size, num_patches, device=patches.device)
         ids_shuffle = torch.argsort(noise, dim=1)
         ids_restore = torch.argsort(ids_shuffle, dim=1)
         ids_keep = ids_shuffle[:, :len_keep]
 
-        x_visible = torch.gather(x, dim=1, index=ids_keep.unsqueeze(-1).expand(-1, -1, x.shape[2]))  # [B, N_keep, D]
+        index = ids_keep.unsqueeze(-1).expand(-1, -1, patch_size)
+        visible_patches = torch.gather(patches, dim=1, index=index)
 
-        # ---- Encode ----
-        x_encoded = self.encoder.patch_embed.input_layer(x_visible)  # [B, N_keep, embed_dim]
-        x_encoded = x_encoded + self.encoder.pos_embed[:, :len_keep, :]
-        x_encoded = self.encoder.pos_drop(x_encoded)
-
-        x_encoded, _ = self.encoder.encoder(x_encoded)
-
-        # ---- Decode only masked tokens ----
-        pred = self.forward_decoder(x_encoded, ids_restore)  # [B, N, D]
-
-        # ---- Target ----
-        target = x  # [B, N, C*p]
-
-        # ---- Compute loss on masked patches only ----
-        loss = (pred - target) ** 2  # [B, N, D]
-        loss = loss.mean(dim=-1)  # [B, N]
-
-        # Create mask: 1 for masked, 0 for keep
-        mask = torch.ones([B, N], device=ts.device)
+        mask = torch.ones(batch_size, num_patches, device=patches.device)
         mask.scatter_(1, ids_keep, 0)
-        loss = (loss * mask).sum() / mask.sum()
+
+        return visible_patches, ids_keep, ids_restore, mask
+
+    def forward_encoder(self, visible_patches, ids_keep):
+        x = self.encoder.patch_embed.input_layer(visible_patches)
+
+        pos_embed = self.encoder.pos_embed.expand(x.size(0), -1, -1)
+        pos_index = ids_keep.unsqueeze(-1).expand(-1, -1, pos_embed.size(-1))
+        x = x + torch.gather(pos_embed, dim=1, index=pos_index)
+        x = self.encoder.pos_drop(x)
+
+        x, _ = self.encoder.encoder(x)
+        return x
+
+    def forward_decoder(self, encoded, ids_restore):
+        x = self.decoder_embed(encoded)
+        num_missing = ids_restore.size(1) - x.size(1)
+        mask_tokens = self.mask_token.repeat(x.size(0), num_missing, 1)
+
+        x = torch.cat([x, mask_tokens], dim=1)
+        index = ids_restore.unsqueeze(-1).expand(-1, -1, x.size(-1))
+        x = torch.gather(x, dim=1, index=index)
+        x = x + self.decoder_pos_embed
+
+        for block in self.decoder_blocks:
+            x = block(x)
+        x = self.decoder_norm(x)
+        return self.decoder_pred(x)
+
+    def forward(self, x):
+        batch_size, num_channels, _, = x.shape
+        patches = self.encoder.patch_embed.patchify(x)
+
+        visible_patches, ids_keep, ids_restore, mask = self.random_masking(patches)
+        encoded = self.forward_encoder(visible_patches, ids_keep)
+        pred = self.forward_decoder(encoded, ids_restore)
+        loss = masked_mse_loss(pred, patches, mask)
+
+        num_patches = self.encoder.patch_embed.num_patches
+        patch_size = self.encoder.patch_embed.patch_size
+        pred = pred.view(batch_size, num_channels, num_patches, patch_size)
+        mask = mask.view(batch_size, num_channels, num_patches)
 
         return loss, pred, mask

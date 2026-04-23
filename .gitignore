@@ -12,7 +12,10 @@ log/*
 # 保留 .gitkeep 文件
 # !data/.gitkeep
 !log/.gitkeep
-
+data/*
+log/*
+UniFault/*
+PHMT/*
 *.csv
 *.h5
 *.pth
