@@ -14,7 +14,7 @@ def args_to_dict(args):
     return dict(args)
 
 
-def save_checkpoint(path, model, optimizer=None, epoch=0, metric=None,
+def save_checkpoint(path, model, optimizer=None, scheduler=None, epoch=0, metric=None,
                     args=None, extra=None):
     os.makedirs(os.path.dirname(path), exist_ok=True)
 
@@ -26,6 +26,8 @@ def save_checkpoint(path, model, optimizer=None, epoch=0, metric=None,
     }
     if optimizer is not None:
         checkpoint["optimizer"] = optimizer.state_dict()
+    if scheduler is not None:
+        checkpoint["scheduler"] = scheduler.state_dict()
     if extra is not None:
         checkpoint["extra"] = extra
 

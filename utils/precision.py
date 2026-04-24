@@ -7,6 +7,9 @@ class NoOpGradScaler:
     def is_enabled(self):
         return False
 
+    def unscale_(self, optimizer):
+        return None
+
 
 def precision_enabled(args, device):
     return device.type == "cuda" and args.precision in ["fp16", "bf16"]
@@ -41,14 +44,20 @@ def make_grad_scaler(args, device):
     return torch.cuda.amp.GradScaler(enabled=True)
 
 
-def optimizer_step(loss, optimizer, scaler):
+def optimizer_step(loss, optimizer, scaler, parameters=None, grad_clip_val=0.0):
     if scaler.is_enabled():
         scaler.scale(loss).backward()
+        if grad_clip_val > 0 and parameters is not None:
+            scaler.unscale_(optimizer)
+            torch.nn.utils.clip_grad_norm_(parameters, grad_clip_val)
         scaler.step(optimizer)
         scaler.update()
-    else:
-        loss.backward()
-        optimizer.step()
+        return
+
+    loss.backward()
+    if grad_clip_val > 0 and parameters is not None:
+        torch.nn.utils.clip_grad_norm_(parameters, grad_clip_val)
+    optimizer.step()
 
 
 def precision_summary(args, device):

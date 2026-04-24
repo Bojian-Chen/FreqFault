@@ -13,6 +13,7 @@ from utils.precision import autocast_context
 from utils.precision import make_grad_scaler
 from utils.precision import optimizer_step
 from utils.progress import iter_batches
+from utils.scheduler import build_scheduler
 
 
 def _batch_to_xy(batch, device):
@@ -48,8 +49,16 @@ def macro_f1_score(targets, preds, num_classes):
     return float(np.mean(f1_scores))
 
 
+def _effective_steps(loader, limit):
+    if limit > 0:
+        return min(len(loader), limit)
+    return len(loader)
+
+
 def _run_epoch(args, model, loader, device, phase, epoch=None,
-               total_epochs=None, optimizer=None, scaler=None):
+               total_epochs=None, optimizer=None, scaler=None,
+               scheduler=None, trainable_parameters=None,
+               return_outputs=False):
     is_train = optimizer is not None
     model.train(is_train)
 
@@ -79,7 +88,15 @@ def _run_epoch(args, model, loader, device, phase, epoch=None,
             with autocast_context(args, device):
                 logits = model.classify(x)
                 loss = classification_loss(logits, y)
-            optimizer_step(loss, optimizer, scaler)
+            optimizer_step(
+                loss,
+                optimizer,
+                scaler,
+                parameters=trainable_parameters,
+                grad_clip_val=args.gradient_clip_val,
+            )
+            if scheduler is not None:
+                scheduler.step()
         else:
             with torch.no_grad():
                 with autocast_context(args, device):
@@ -103,11 +120,15 @@ def _run_epoch(args, model, loader, device, phase, epoch=None,
 
     preds_np = torch.cat(all_preds).numpy()
     targets_np = torch.cat(all_targets).numpy()
-    return {
+    metrics = {
         "loss": total_loss / total_samples,
         "accuracy": total_correct / total_samples,
         "macro_f1": macro_f1_score(targets_np, preds_np, args.num_classes),
     }
+    if return_outputs:
+        metrics["preds"] = preds_np
+        metrics["targets"] = targets_np
+    return metrics
 
 
 def train_finetuning(args, train_loader, val_loader, test_loader, device,
@@ -127,11 +148,25 @@ def train_finetuning(args, train_loader, val_loader, test_loader, device,
         lr=args.lr,
         weight_decay=args.weight_decay,
     )
+    scheduler = build_scheduler(
+        args,
+        optimizer,
+        steps_per_epoch=_effective_steps(train_loader, args.limit_train_batches),
+        num_epochs=args.finetune_epochs,
+    )
     scaler = make_grad_scaler(args, device)
+    trainable_parameters = [parameter for parameter in model.parameters() if parameter.requires_grad]
 
     best_f1 = -1.0
     best_path = os.path.join(args.finetune_dir, "best_finetune.pt")
     last_path = os.path.join(args.finetune_dir, "last_finetune.pt")
+    history = {
+        "train_loss": [],
+        "val_loss": [],
+        "train_accuracy": [],
+        "val_accuracy": [],
+    }
+    epochs_without_improvement = 0
 
     for epoch in range(1, args.finetune_epochs + 1):
         train_metrics = _run_epoch(
@@ -144,6 +179,8 @@ def train_finetuning(args, train_loader, val_loader, test_loader, device,
             total_epochs=args.finetune_epochs,
             optimizer=optimizer,
             scaler=scaler,
+            scheduler=scheduler,
+            trainable_parameters=trainable_parameters,
         )
         val_metrics = _run_epoch(
             args,
@@ -154,6 +191,11 @@ def train_finetuning(args, train_loader, val_loader, test_loader, device,
             epoch=epoch,
             total_epochs=args.finetune_epochs,
         )
+
+        history["train_loss"].append(train_metrics["loss"])
+        history["val_loss"].append(val_metrics["loss"])
+        history["train_accuracy"].append(train_metrics["accuracy"])
+        history["val_accuracy"].append(val_metrics["accuracy"])
 
         print(
             "Finetune epoch %03d/%03d | "
@@ -171,24 +213,46 @@ def train_finetuning(args, train_loader, val_loader, test_loader, device,
             )
         )
 
+        epoch_path = os.path.join(args.finetune_dir, "finetune-epoch=%03d.pt" % epoch)
+        save_checkpoint(
+            epoch_path,
+            model,
+            optimizer=optimizer,
+            scheduler=scheduler,
+            epoch=epoch,
+            metric=val_metrics["macro_f1"],
+            args=args,
+        )
         save_checkpoint(
             last_path,
             model,
             optimizer=optimizer,
+            scheduler=scheduler,
             epoch=epoch,
             metric=val_metrics["macro_f1"],
             args=args,
         )
         if val_metrics["macro_f1"] > best_f1:
             best_f1 = val_metrics["macro_f1"]
+            epochs_without_improvement = 0
             save_checkpoint(
                 best_path,
                 model,
                 optimizer=optimizer,
+                scheduler=scheduler,
                 epoch=epoch,
                 metric=val_metrics["macro_f1"],
                 args=args,
             )
+        else:
+            epochs_without_improvement += 1
+
+        if args.early_stopping_patience > 0 and epochs_without_improvement >= args.early_stopping_patience:
+            print(
+                "Early stopping triggered after %d epochs without improvement."
+                % epochs_without_improvement
+            )
+            break
 
     checkpoint = load_checkpoint(best_path, map_location=device)
     model.load_state_dict(checkpoint["model"])
@@ -200,6 +264,7 @@ def train_finetuning(args, train_loader, val_loader, test_loader, device,
             test_loader,
             device,
             phase="test",
+            return_outputs=False,
         )
         print(
             "Test | loss %.6f acc %.4f f1 %.4f"

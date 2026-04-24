@@ -10,35 +10,66 @@ def build_parser():
     )
 
     # Run mode and reusable config.
-    parser.add_argument("--config", type=str, default="",
-                        help="Load defaults from a saved args.yaml file.")
-    parser.add_argument("--stage", choices=["pretrain", "finetune", "all"],
-                        default="finetune")
+    parser.add_argument(
+        "--config",
+        type=str,
+        default="",
+        help="Load defaults from a saved args.yaml file.",
+    )
+    parser.add_argument(
+        "--stage",
+        choices=["pretrain", "finetune", "all"],
+        default="pretrain",
+    )
 
     # Data paths and dataset selection.
-    parser.add_argument("--pretrain_data_dir", type=str,
-                        # default="data/Pretraining",
-                        default="/data1/Unifault_release_v2/Unifault_release_v2/Unifault_release/dataset",
-                        help="Directory containing dataset folders or direct pretraining split files (.h5/.parquet).")
-    parser.add_argument("--finetune_data_dir", type=str,
-                        default="/data1/Unifault_release_v2/Unifault_release_v2/Unifault_release/dataset",
-                        help="Directory containing dataset folders or direct fine-tuning split files (.h5/.parquet).")
-    parser.add_argument("--pretrain_data_ids", nargs="*", default=['PU'],
-                        help="Dataset folders under pretrain_data_dir. Each folder may contain train/val/test as .h5 or .parquet. Empty means auto-detect all.")
-    parser.add_argument("--finetune_data_ids", nargs="*", default=['PU'],
-                        help="Dataset folders under finetune_data_dir. Each folder may contain train/val/test as .h5 or .parquet. Empty means auto-detect all.")
-    parser.add_argument("--target_seq_len", type=int, default=1024,
-                        help="Resample every sample to this length. Use 0 to keep original length.")
+    parser.add_argument(
+        "--pretrain_data_dir",
+        type=str,
+        default="/data1/Unifault_release_v2/Unifault_release_v2/Unifault_release/dataset",
+        help="Directory containing pretraining dataset folders or direct split files.",
+    )
+    parser.add_argument(
+        "--finetune_data_dir",
+        type=str,
+        default="/data1/Unifault_release_v2/Unifault_release_v2/Unifault_release/dataset",
+        help="Directory containing fine-tuning dataset folders or direct split files.",
+    )
+    parser.add_argument(
+        "--pretrain_data_ids",
+        nargs="*",
+        # default=['CWRU', 'FEMTO', 'XJTUSY', 'UO', 'PU', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'HITSM_SpectraQuest', 'HITSM_self_built', "M01", "M02", "M03"],
+        default=['CWRU', 'FEMTO', 'HITSM_self_built', 'HITSM_SpectraQuest', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'PU', 'TORINO_FD', 'UO', 'XJTUSY'],
+        help="Dataset folders under pretrain_data_dir. Empty means auto-detect all.",
+    )
+    parser.add_argument(
+        "--finetune_data_ids",
+        nargs="*",
+        default=['IMS_FD'],
+        help="Dataset folders under finetune_data_dir. Empty means auto-detect all.",
+    )
+    parser.add_argument(
+        "--target_seq_len",
+        type=int,
+        default=1024,
+        help="Resample every sample to this length. Use 0 to keep original length.",
+    )
 
     # Backbone model configuration.
-    parser.add_argument("--model_size", choices=["tiny", "small", "base"],
-                        default="small")
+    parser.add_argument(
+        "--model_size",
+        choices=["tiny", "small", "base"],
+        default="small",
+    )
     parser.add_argument("--patch_size", type=int, default=64)
     parser.add_argument("--dropout", type=float, default=0.1)
 
     # Pretraining objective.
-    parser.add_argument("--pretrain_method", choices=["mae", "contrastive"],
-                        default="contrastive")
+    parser.add_argument(
+        "--pretrain_method",
+        choices=["mae", "contrastive"],
+        default="contrastive",
+    )
     parser.add_argument("--mask_ratio", type=float, default=0.5)
     parser.add_argument("--temperature", type=float, default=0.07)
 
@@ -54,6 +85,29 @@ def build_parser():
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--weight_decay", type=float, default=1e-5)
     parser.add_argument("--num_workers", type=int, default=16)
+    parser.add_argument(
+        "--lr_scheduler",
+        choices=["none", "cosine_warmup"],
+        default="cosine_warmup",
+    )
+    parser.add_argument(
+        "--warmup_ratio",
+        type=float,
+        default=0.1,
+        help="Warmup ratio used by cosine warmup scheduler.",
+    )
+    parser.add_argument(
+        "--gradient_clip_val",
+        type=float,
+        default=1.0,
+        help="Gradient norm clipping value. Use 0 to disable.",
+    )
+    parser.add_argument(
+        "--early_stopping_patience",
+        type=int,
+        default=50,
+        help="Fine-tuning early stopping patience in epochs. Use 0 to disable.",
+    )
 
     # Data preprocessing and augmentation.
     parser.add_argument(
@@ -68,9 +122,13 @@ def build_parser():
         default=True,
         help="Enable data augmentation on the train split.",
     )
-    parser.add_argument("--augment_methods", nargs="*", default=["jitter", "shift"],
-                        choices=["jitter", "scale", "shift"],
-                        help="Augmentations to enable for train split.")
+    parser.add_argument(
+        "--augment_methods",
+        nargs="*",
+        default=[],
+        choices=["jitter", "scale", "shift"],
+        help="Augmentations to enable for the train split.",
+    )
     parser.add_argument("--jitter_std", type=float, default=0.01)
     parser.add_argument("--scale_std", type=float, default=0.1)
     parser.add_argument("--shift_ratio", type=float, default=0.05)
@@ -81,16 +139,30 @@ def build_parser():
     parser.add_argument("--output_dir", type=str, default="log")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", type=str, default="auto")
-    parser.add_argument("--precision", choices=["fp32", "fp16", "bf16"],
-                        default="bf16")
-
+    parser.add_argument(
+        "--precision",
+        choices=["fp32", "fp16", "bf16"],
+        default="bf16",
+    )
     # Debugging shortcuts. Use 0 to disable limits.
-    parser.add_argument("--limit_train_batches", type=int, default=0,
-                        help="Use 0 for all batches. Useful for smoke tests.")
-    parser.add_argument("--limit_val_batches", type=int, default=0,
-                        help="Use 0 for all batches. Useful for smoke tests.")
-    parser.add_argument("--limit_test_batches", type=int, default=0,
-                        help="Use 0 for all batches. Useful for smoke tests.")
+    parser.add_argument(
+        "--limit_train_batches",
+        type=int,
+        default=0,
+        help="Use 0 for all batches. Useful for smoke tests.",
+    )
+    parser.add_argument(
+        "--limit_val_batches",
+        type=int,
+        default=0,
+        help="Use 0 for all batches. Useful for smoke tests.",
+    )
+    parser.add_argument(
+        "--limit_test_batches",
+        type=int,
+        default=0,
+        help="Use 0 for all batches. Useful for smoke tests.",
+    )
 
     return parser
 

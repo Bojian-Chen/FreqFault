@@ -71,6 +71,7 @@ class Transformer_bkbone(nn.Module):
         self.args = args
         self.num_channels = int(args.num_channels)
         self.embed_dim = int(args.embed_dim)
+        self.num_classes = int(args.num_classes)
 
         self.patch_embed = PatchEmbed(
             seq_len=int(args.seq_len),
@@ -106,7 +107,10 @@ class Transformer_bkbone(nn.Module):
             norm_layer=nn.LayerNorm(self.embed_dim),
         )
 
-        self.head = nn.Linear(self.embed_dim, int(args.num_classes))
+        if self.num_classes > 0:
+            self.head = nn.Linear(self.embed_dim, self.num_classes)
+        else:
+            self.head = None
         nn.init.trunc_normal_(self.pos_embed, std=0.02)
 
     def forward(self, x):
@@ -125,6 +129,8 @@ class Transformer_bkbone(nn.Module):
 
     def predict(self, features):
         features_flat = features.mean(dim=1)
+        if self.head is None:
+            return features_flat
         return self.head(features_flat)
 
     def classify(self, x):

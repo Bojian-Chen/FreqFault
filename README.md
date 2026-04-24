@@ -1,0 +1,79 @@
+# PHMFD
+
+训练入口只保留 [main.py](/data1/PHM-Vibench/PHMFD/main.py:1)。
+
+当前仓库聚焦一个简洁的预训练 + 微调主干：
+
+- 原生 PyTorch 训练循环
+- FD 分类任务
+- H5 / parquet 数据读取
+- `contrastive` 和 `mae` 两种预训练方式
+- 训练前打印模型参数规模
+- 每个 epoch 的 train / val / test 进度条
+- 每次实验保存 `args.yaml`
+
+## 基本用法
+
+预训练：
+
+```bash
+python main.py \
+  --stage pretrain \
+  --pretrain_data_dir data/Pretraining \
+  --pretrain_data_ids PU XJTU
+```
+
+微调：
+
+```bash
+python main.py \
+  --stage finetune \
+  --finetune_data_dir data/Finetuning \
+  --finetune_data_ids FEMTO
+```
+
+先预训练再微调：
+
+```bash
+python main.py \
+  --stage all \
+  --pretrain_data_dir data/Pretraining \
+  --finetune_data_dir data/Finetuning \
+  --pretrain_data_ids PU XJTU \
+  --finetune_data_ids FEMTO
+```
+
+加载已有预训练权重做微调：
+
+```bash
+python main.py \
+  --stage finetune \
+  --finetune_data_dir data/Finetuning \
+  --finetune_data_ids FEMTO \
+  --pretrained_path log/<run>/pretrain/best_pretrain.pt
+```
+
+## 数据约定
+
+预训练默认读取：
+
+```text
+data/Pretraining/<dataset>/train.h5 or train.parquet
+data/Pretraining/<dataset>/val.h5 or val.parquet
+```
+
+微调默认读取：
+
+```text
+data/Finetuning/<dataset>/train_1p.h5 or train_1p.parquet
+data/Finetuning/<dataset>/train.h5 or train.parquet
+data/Finetuning/<dataset>/val.h5 or val.parquet
+data/Finetuning/<dataset>/test.h5 or test.parquet
+```
+
+其中微调训练集会优先使用 `train_1p.*`，如果不存在再回退到 `train.*`。
+
+parquet 约定：
+
+- `samples` 列必需
+- `labels` 列在微调时必需，在预训练时可缺省

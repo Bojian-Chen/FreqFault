@@ -10,7 +10,7 @@ from utils.data_loader import DummyTarget
 from utils.data_loader import SUPPORTED_SPLIT_EXTENSIONS
 from utils.data_loader import build_file_dataloader
 from utils.data_loader import build_transform
-from utils.data_loader import dataset_file_paths
+from utils.data_loader import dataset_entries
 from utils.data_loader import infer_num_classes_from_file
 from utils.data_loader import inspect_data_file
 from utils.precision import precision_summary
@@ -41,12 +41,6 @@ MODEL_CONFIGS = {
 SPLIT_NAMES = ("train", "val", "test")
 
 
-def _split_stems(split, require_targets=False):
-    if split == "train" and require_targets:
-        return ["train_1p", "train"]
-    return [split]
-
-
 def apply_model_config(args):
     config = MODEL_CONFIGS[args.model_size]
     for key, value in config.items():
@@ -59,12 +53,10 @@ def select_device(device_name):
     return torch.device(device_name)
 
 
-def _split_candidates(split, require_targets=False):
-    return [
-        "%s%s" % (stem, extension)
-        for stem in _split_stems(split, require_targets=require_targets)
-        for extension in SUPPORTED_SPLIT_EXTENSIONS
-    ]
+def _split_stems(split, require_targets=False):
+    if split != "train" or not require_targets:
+        return [split]
+    return ["train_1p", "train"]
 
 
 def _find_split_path(dataset_dir, split, require_targets=False):
@@ -80,10 +72,8 @@ def _find_split_path(dataset_dir, split, require_targets=False):
                 "Multiple split files found for %s (%s) in %s: %s"
                 % (split, stem, dataset_dir, candidates)
             )
-
         if len(candidates) == 1:
             return candidates[0]
-
     return ""
 
 
@@ -131,10 +121,7 @@ def _dataset_dir(data_dir, data_id):
 
 def _is_valid_split(data_path, require_targets):
     try:
-        metadata = inspect_data_file(
-            data_path,
-            require_targets=require_targets,
-        )
+        metadata = inspect_data_file(data_path, require_targets=require_targets)
         return metadata["samples"] > 0
     except (ImportError, KeyError, OSError, ValueError) as error:
         print("Skip invalid split: %s (%s)" % (data_path, error))
@@ -143,7 +130,6 @@ def _is_valid_split(data_path, require_targets):
 
 def _find_split_paths(data_dir, data_ids, split, require_targets):
     paths = []
-
     for data_id in data_ids:
         split_path = _find_split_path(
             _dataset_dir(data_dir, data_id),
@@ -155,7 +141,6 @@ def _find_split_paths(data_dir, data_ids, split, require_targets):
 
         if _is_valid_split(split_path, require_targets=require_targets):
             paths.append(split_path)
-
     return paths
 
 
@@ -183,7 +168,6 @@ def _data_tag(data_ids):
 
 def build_dataloaders(args, device, data_dir, data_ids, require_targets):
     data_ids = _resolve_data_ids(data_dir, data_ids)
-
     dataloaders = {}
     target_transform = None if require_targets else DummyTarget()
 
@@ -207,14 +191,13 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
             target_seq_len=args.target_seq_len,
             augment_methods=args.augment_methods,
         )
-
         dataloaders[split] = build_file_dataloader(
             data_paths,
             batch_size=args.batch_size,
             shuffle=(split == "train"),
             num_workers=args.num_workers,
             pin_memory=(device.type == "cuda"),
-            strict_keys=False,
+            persistent_workers=(device.type == "cuda"),
             check_same_shape=False,
             require_targets=require_targets,
             transform=transform,
@@ -228,8 +211,8 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
 
 def infer_num_classes(dataset):
     max_num_classes = 0
-    for data_path in dataset_file_paths(dataset):
-        num_classes = infer_num_classes_from_file(data_path)
+    for entry in dataset_entries(dataset):
+        num_classes = infer_num_classes_from_file(entry["path"])
         max_num_classes = max(max_num_classes, num_classes)
     return max_num_classes
 
@@ -286,7 +269,8 @@ def make_run_dirs(args, pretrain_data_ids, finetune_data_ids):
     os.makedirs(args.finetune_dir, exist_ok=True)
 
 
-def print_run_summary(args, role, dataloaders, device, data_dir, data_ids):
+def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
+                      init_checkpoint=""):
     num_classes_text = "n/a" if args.num_classes <= 0 else str(args.num_classes)
 
     print("%s summary:" % role)
@@ -317,6 +301,13 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids):
             ",".join(args.augment_methods) if args.augment_methods else "none",
         )
     )
+    print(
+        "  Optim: scheduler=%s warmup_ratio=%.2f grad_clip=%.2f"
+        % (args.lr_scheduler, args.warmup_ratio, args.gradient_clip_val)
+    )
+    if role == "Fine-tuning":
+        init_text = init_checkpoint if init_checkpoint else "random initialization"
+        print("  Init: %s" % init_text)
     print("  Target seq len: %s" % args.target_seq_len)
     print("  Output: %s" % args.run_dir)
 
@@ -339,19 +330,18 @@ def print_dataset_summary(role, data_dir, dataloaders):
             % (transformed_x_shape, transformed_y_shape)
         )
 
-        for data_path in dataset_file_paths(dataset):
-            metadata = inspect_data_file(data_path, require_targets=False)
-            total_samples += metadata["samples"]
-
+        for entry in dataset_entries(dataset):
+            metadata = inspect_data_file(entry["path"], require_targets=False)
+            total_samples += entry["samples"]
             print(
-                "    %s | format=%s | samples=%d | x_shape=%s | y_shape=%s | file=%s"
+                "    %s | format=%s | samples=%s | x_shape=%s | y_shape=%s | file=%s"
                 % (
-                    _path_to_data_id(data_dir, data_path),
+                    _path_to_data_id(data_dir, entry["path"]),
                     metadata["format"],
-                    metadata["samples"],
+                    entry["samples"],
                     metadata["x_shape"],
                     metadata["y_shape"],
-                    data_path,
+                    entry["path"],
                 )
             )
 
@@ -423,6 +413,7 @@ def run(args):
             device,
             args.pretrain_data_dir,
             pretrain_data_ids,
+            init_checkpoint="",
         )
         print_dataset_summary(
             "Pretraining",
@@ -446,6 +437,7 @@ def run(args):
             device,
             args.finetune_data_dir,
             finetune_data_ids,
+            init_checkpoint=pretrained_path,
         )
         print_dataset_summary(
             "Fine-tuning",

@@ -12,6 +12,7 @@ from utils.precision import autocast_context
 from utils.precision import make_grad_scaler
 from utils.precision import optimizer_step
 from utils.progress import iter_batches
+from utils.scheduler import build_scheduler
 
 
 def _batch_to_x(batch, device):
@@ -42,8 +43,15 @@ def _compute_loss(args, model, criterion, x):
     return criterion(z1, z2)
 
 
+def _effective_steps(loader, limit):
+    if limit > 0:
+        return min(len(loader), limit)
+    return len(loader)
+
+
 def _run_epoch(args, model, loader, device, epoch, total_epochs,
-               optimizer=None, scaler=None):
+               optimizer=None, scaler=None, scheduler=None,
+               trainable_parameters=None):
     is_train = optimizer is not None
     model.train(is_train)
     criterion = NTXentLoss(args.temperature)
@@ -60,7 +68,15 @@ def _run_epoch(args, model, loader, device, epoch, total_epochs,
             optimizer.zero_grad(set_to_none=True)
             with autocast_context(args, device):
                 loss = _compute_loss(args, model, criterion, x)
-            optimizer_step(loss, optimizer, scaler)
+            optimizer_step(
+                loss,
+                optimizer,
+                scaler,
+                parameters=trainable_parameters,
+                grad_clip_val=args.gradient_clip_val,
+            )
+            if scheduler is not None:
+                scheduler.step()
         else:
             with torch.no_grad():
                 with autocast_context(args, device):
@@ -85,17 +101,24 @@ def train_pretraining(args, train_loader, val_loader, device):
         name="pretraining-%s" % args.pretrain_method,
         save_path=os.path.join(args.pretrain_dir, "model_summary.txt"),
     )
+
     optimizer = torch.optim.AdamW(
         model.parameters(),
         lr=args.lr,
         weight_decay=args.weight_decay,
     )
+    scheduler = build_scheduler(
+        args,
+        optimizer,
+        steps_per_epoch=_effective_steps(train_loader, args.limit_train_batches),
+        num_epochs=args.pretrain_epochs,
+    )
     scaler = make_grad_scaler(args, device)
+    trainable_parameters = [parameter for parameter in model.parameters() if parameter.requires_grad]
 
     best_loss = float("inf")
     best_path = os.path.join(args.pretrain_dir, "best_pretrain.pt")
     last_path = os.path.join(args.pretrain_dir, "last_pretrain.pt")
-
     for epoch in range(1, args.pretrain_epochs + 1):
         train_loss = _run_epoch(
             args,
@@ -104,10 +127,11 @@ def train_pretraining(args, train_loader, val_loader, device):
             device,
             epoch,
             args.pretrain_epochs,
-            optimizer,
-            scaler,
+            optimizer=optimizer,
+            scaler=scaler,
+            scheduler=scheduler,
+            trainable_parameters=trainable_parameters,
         )
-
         if val_loader is not None:
             val_loss = _run_epoch(
                 args,
@@ -125,10 +149,22 @@ def train_pretraining(args, train_loader, val_loader, device):
             % (epoch, args.pretrain_epochs, train_loss, val_loss)
         )
 
+        epoch_path = os.path.join(args.pretrain_dir, "pretrain-epoch=%03d.pt" % epoch)
+        save_checkpoint(
+            epoch_path,
+            model,
+            optimizer=optimizer,
+            scheduler=scheduler,
+            epoch=epoch,
+            metric=val_loss,
+            args=args,
+            extra={"pretrain_method": args.pretrain_method},
+        )
         save_checkpoint(
             last_path,
             model,
             optimizer=optimizer,
+            scheduler=scheduler,
             epoch=epoch,
             metric=val_loss,
             args=args,
@@ -140,6 +176,7 @@ def train_pretraining(args, train_loader, val_loader, device):
                 best_path,
                 model,
                 optimizer=optimizer,
+                scheduler=scheduler,
                 epoch=epoch,
                 metric=val_loss,
                 args=args,
