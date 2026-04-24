@@ -13,23 +13,26 @@ def build_parser():
     parser.add_argument("--config", type=str, default="",
                         help="Load defaults from a saved args.yaml file.")
     parser.add_argument("--stage", choices=["pretrain", "finetune", "all"],
-                        default="pretrain")
+                        default="finetune")
 
     # Data paths and dataset selection.
     parser.add_argument("--pretrain_data_dir", type=str,
-                        default="data/Pretraining")
+                        # default="data/Pretraining",
+                        default="/data1/Unifault_release_v2/Unifault_release_v2/Unifault_release/dataset",
+                        help="Directory containing dataset folders or direct pretraining split files (.h5/.parquet).")
     parser.add_argument("--finetune_data_dir", type=str,
-                        default="data/Finetuning")
-    parser.add_argument("--pretrain_data_ids", nargs="*", default=[],
-                        help="Dataset folders under pretrain_data_dir. Empty means auto-detect all.")
-    parser.add_argument("--finetune_data_ids", nargs="*", default=[],
-                        help="Dataset folders under finetune_data_dir. Empty means auto-detect all.")
+                        default="/data1/Unifault_release_v2/Unifault_release_v2/Unifault_release/dataset",
+                        help="Directory containing dataset folders or direct fine-tuning split files (.h5/.parquet).")
+    parser.add_argument("--pretrain_data_ids", nargs="*", default=['PU'],
+                        help="Dataset folders under pretrain_data_dir. Each folder may contain train/val/test as .h5 or .parquet. Empty means auto-detect all.")
+    parser.add_argument("--finetune_data_ids", nargs="*", default=['PU'],
+                        help="Dataset folders under finetune_data_dir. Each folder may contain train/val/test as .h5 or .parquet. Empty means auto-detect all.")
     parser.add_argument("--target_seq_len", type=int, default=1024,
                         help="Resample every sample to this length. Use 0 to keep original length.")
 
     # Backbone model configuration.
     parser.add_argument("--model_size", choices=["tiny", "small", "base"],
-                        default="tiny")
+                        default="small")
     parser.add_argument("--patch_size", type=int, default=64)
     parser.add_argument("--dropout", type=float, default=0.1)
 
@@ -53,13 +56,18 @@ def build_parser():
     parser.add_argument("--num_workers", type=int, default=16)
 
     # Data preprocessing and augmentation.
-    parser.add_argument("--normalize_per_sample", dest="normalize_per_sample",
-                        action="store_true", default=True)
-    parser.add_argument("--no_normalize_per_sample",
-                        dest="normalize_per_sample", action="store_false")
-    parser.add_argument("--augment", dest="augment", action="store_true",
-                        default=True)
-    parser.add_argument("--no_augment", dest="augment", action="store_false")
+    parser.add_argument(
+        "--normalize_per_sample",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Apply per-sample per-channel standardization.",
+    )
+    parser.add_argument(
+        "--augment",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Enable data augmentation on the train split.",
+    )
     parser.add_argument("--augment_methods", nargs="*", default=["jitter", "shift"],
                         choices=["jitter", "scale", "shift"],
                         help="Augmentations to enable for train split.")
@@ -74,7 +82,7 @@ def build_parser():
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", type=str, default="auto")
     parser.add_argument("--precision", choices=["fp32", "fp16", "bf16"],
-                        default="fp16")
+                        default="bf16")
 
     # Debugging shortcuts. Use 0 to disable limits.
     parser.add_argument("--limit_train_batches", type=int, default=0,

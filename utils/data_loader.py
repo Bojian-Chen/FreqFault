@@ -7,12 +7,19 @@ import torch.nn.functional as F
 from torch.utils.data import DataLoader
 from torch.utils.data import Dataset
 
+try:
+    import pyarrow.parquet as pq
+except ImportError:
+    pq = None
+
 
 DEFAULT_SPLIT_FILES = {
     "train": "train.h5",
     "val": "val.h5",
     "test": "test.h5",
 }
+
+SUPPORTED_SPLIT_EXTENSIONS = (".h5", ".parquet")
 
 
 class ComposeTransforms:
@@ -38,8 +45,10 @@ class ToChannelFirst:
             return x.unsqueeze(0)
 
         if x.ndim != 2:
-            raise ValueError("Expected one sample with shape [L, C] or [C, L], got %s"
-                             % (tuple(x.shape),))
+            raise ValueError(
+                "Expected one sample with shape [L, C] or [C, L], got %s"
+                % (tuple(x.shape),)
+            )
 
         if x.shape[0] >= x.shape[1]:
             return x.transpose(0, 1).contiguous()
@@ -133,6 +142,16 @@ class TimeSeriesAugment:
         return x
 
 
+class DummyTarget:
+    """Replace labels with a fixed scalar target for unlabeled pretraining."""
+
+    def __init__(self, value=0):
+        self.value = int(value)
+
+    def __call__(self, _):
+        return torch.tensor(self.value, dtype=torch.long)
+
+
 def build_transform(normalize_per_sample=True, augment=False,
                     jitter_std=0.01, scale_std=0.1, shift_ratio=0.05,
                     augment_probability=0.5, target_seq_len=0,
@@ -153,17 +172,167 @@ def build_transform(normalize_per_sample=True, augment=False,
     return ComposeTransforms(transforms)
 
 
+def _get_file_format(data_path):
+    extension = os.path.splitext(data_path)[1].lower()
+    if extension == ".h5":
+        return "h5"
+    if extension == ".parquet":
+        return "parquet"
+    raise ValueError("Unsupported data file format: %s" % data_path)
+
+
+def _require_pyarrow():
+    if pq is None:
+        raise ImportError(
+            "pyarrow is required for parquet support, but it is not installed."
+        )
+
+
+def _normalize_shape(shape):
+    if shape is None:
+        return None
+    return tuple(int(size) for size in shape)
+
+
+def _first_parquet_value(parquet_file, column_name):
+    for batch in parquet_file.iter_batches(batch_size=1, columns=[column_name]):
+        if batch.num_rows == 0:
+            continue
+        return batch.column(0)[0].as_py()
+    raise ValueError("Parquet file has no rows for column %s" % column_name)
+
+
+def inspect_h5_file(h5_path, require_targets=True):
+    if not os.path.isfile(h5_path):
+        raise IOError("HDF5 file not found: %s" % h5_path)
+
+    with h5py.File(h5_path, "r") as h5_file:
+        keys = sorted(list(h5_file.keys()))
+        if "x" not in h5_file:
+            raise KeyError("%s must contain root key x, got %s" % (h5_path, keys))
+
+        has_targets = "y" in h5_file
+        if require_targets and not has_targets:
+            raise KeyError("%s must contain root key y, got %s" % (h5_path, keys))
+
+        x_data = h5_file["x"]
+        y_data = h5_file["y"] if has_targets else None
+
+        if has_targets and x_data.shape[0] != y_data.shape[0]:
+            raise ValueError(
+                "x and y must have the same length: %s vs %s"
+                % (x_data.shape[0], y_data.shape[0])
+            )
+
+        return {
+            "format": "h5",
+            "path": h5_path,
+            "has_targets": has_targets,
+            "samples": int(x_data.shape[0]),
+            "x_shape": _normalize_shape(x_data.shape),
+            "y_shape": _normalize_shape(y_data.shape) if has_targets else None,
+            "x_dtype": str(x_data.dtype),
+            "y_dtype": str(y_data.dtype) if has_targets else None,
+        }
+
+
+def inspect_parquet_file(parquet_path, require_targets=True):
+    _require_pyarrow()
+    if not os.path.isfile(parquet_path):
+        raise IOError("Parquet file not found: %s" % parquet_path)
+
+    parquet_file = pq.ParquetFile(parquet_path)
+    column_names = list(parquet_file.schema_arrow.names)
+    if "samples" not in column_names:
+        raise KeyError(
+            "%s must contain parquet column samples, got %s"
+            % (parquet_path, column_names)
+        )
+
+    has_targets = "labels" in column_names
+    if require_targets and not has_targets:
+        raise KeyError(
+            "%s must contain parquet column labels, got %s"
+            % (parquet_path, column_names)
+        )
+
+    sample_count = int(parquet_file.metadata.num_rows)
+    if sample_count <= 0:
+        raise ValueError("Parquet file has no rows: %s" % parquet_path)
+
+    sample_array = np.asarray(_first_parquet_value(parquet_file, "samples"))
+    x_shape = (sample_count,) + tuple(int(size) for size in sample_array.shape)
+
+    if has_targets:
+        label_array = np.asarray(_first_parquet_value(parquet_file, "labels"))
+        if label_array.ndim == 0:
+            y_shape = (sample_count,)
+        else:
+            y_shape = (sample_count,) + tuple(int(size) for size in label_array.shape)
+        y_dtype = str(label_array.dtype)
+    else:
+        y_shape = None
+        y_dtype = None
+
+    return {
+        "format": "parquet",
+        "path": parquet_path,
+        "has_targets": has_targets,
+        "samples": sample_count,
+        "x_shape": x_shape,
+        "y_shape": y_shape,
+        "x_dtype": str(sample_array.dtype),
+        "y_dtype": y_dtype,
+    }
+
+
+def inspect_data_file(data_path, require_targets=True):
+    file_format = _get_file_format(data_path)
+    if file_format == "h5":
+        return inspect_h5_file(data_path, require_targets=require_targets)
+    return inspect_parquet_file(data_path, require_targets=require_targets)
+
+
+def infer_num_classes_from_file(data_path):
+    metadata = inspect_data_file(data_path, require_targets=False)
+    if not metadata["has_targets"]:
+        return 0
+
+    file_format = metadata["format"]
+    if file_format == "h5":
+        with h5py.File(data_path, "r") as h5_file:
+            labels = np.asarray(h5_file["y"][:])
+    else:
+        _require_pyarrow()
+        labels = np.asarray(pq.read_table(data_path, columns=["labels"])["labels"].to_pylist())
+
+    if labels.size == 0:
+        return 0
+
+    if labels.ndim > 1:
+        flat_labels = labels.reshape(labels.shape[0], -1)
+        if flat_labels.shape[1] > 1:
+            return int(flat_labels.shape[1])
+        labels = flat_labels[:, 0]
+
+    return int(labels.max()) + 1
+
+
 class H5Dataset(Dataset):
-    """Read an H5 file with root datasets x and y."""
+    """Read an H5 file with root datasets x and optional y."""
 
     def __init__(self, h5_path, transform=None, target_transform=None,
-                 as_tensor=True, return_index=False, strict_keys=False):
+                 as_tensor=True, return_index=False, strict_keys=False,
+                 require_targets=True):
         self.h5_path = h5_path
+        self.data_path = h5_path
+        self.file_format = "h5"
         self.transform = transform
         self.target_transform = target_transform
         self.as_tensor = as_tensor
         self.return_index = return_index
         self.strict_keys = strict_keys
+        self.require_targets = require_targets
 
         self.h5_file = None
         self.x_data = None
@@ -172,39 +341,33 @@ class H5Dataset(Dataset):
         self._check_file()
 
     def _check_file(self):
-        if not os.path.isfile(self.h5_path):
-            raise IOError("HDF5 file not found: %s" % self.h5_path)
+        metadata = inspect_h5_file(
+            self.h5_path,
+            require_targets=self.require_targets,
+        )
 
-        h5_file = h5py.File(self.h5_path, "r")
-        try:
-            keys = sorted(list(h5_file.keys()))
+        if self.strict_keys:
+            with h5py.File(self.h5_path, "r") as h5_file:
+                keys = sorted(list(h5_file.keys()))
+                expected = ["x", "y"] if self.require_targets else ["x"]
+                if keys != expected:
+                    raise KeyError(
+                        "%s root keys must be %s, got %s"
+                        % (self.h5_path, expected, keys)
+                    )
 
-            if "x" not in keys or "y" not in keys:
-                raise KeyError("%s must contain root keys x and y, got %s"
-                               % (self.h5_path, keys))
-
-            if self.strict_keys and keys != ["x", "y"]:
-                raise KeyError("%s root keys must be ['x', 'y'], got %s"
-                               % (self.h5_path, keys))
-
-            if h5_file["x"].shape[0] != h5_file["y"].shape[0]:
-                raise ValueError("x and y must have the same length: %s vs %s"
-                                 % (h5_file["x"].shape[0],
-                                    h5_file["y"].shape[0]))
-
-            self.length = int(h5_file["x"].shape[0])
-            self.x_shape = h5_file["x"].shape[1:]
-            self.y_shape = h5_file["y"].shape[1:]
-            self.x_dtype = str(h5_file["x"].dtype)
-            self.y_dtype = str(h5_file["y"].dtype)
-        finally:
-            h5_file.close()
+        self.length = metadata["samples"]
+        self.has_targets = metadata["has_targets"]
+        self.x_shape = metadata["x_shape"][1:]
+        self.y_shape = metadata["y_shape"][1:] if self.has_targets else ()
+        self.x_dtype = metadata["x_dtype"]
+        self.y_dtype = metadata["y_dtype"]
 
     def _open_file(self):
         if self.h5_file is None:
             self.h5_file = h5py.File(self.h5_path, "r")
             self.x_data = self.h5_file["x"]
-            self.y_data = self.h5_file["y"]
+            self.y_data = self.h5_file["y"] if self.has_targets else None
 
     def __len__(self):
         return self.length
@@ -213,14 +376,17 @@ class H5Dataset(Dataset):
         self._open_file()
 
         x = np.asarray(self.x_data[index])
-        y = np.asarray(self.y_data[index])
+        if self.has_targets:
+            y = np.asarray(self.y_data[index])
+        else:
+            y = np.int64(0)
 
         if self.as_tensor:
             x = torch.from_numpy(x.copy())
-            if y.shape:
-                y = torch.from_numpy(y.copy())
+            if np.asarray(y).shape:
+                y = torch.from_numpy(np.asarray(y).copy())
             else:
-                y = torch.from_numpy(np.asarray([y]).copy())[0]
+                y = torch.tensor(y)
 
         if self.transform is not None:
             x = self.transform(x)
@@ -249,30 +415,106 @@ class H5Dataset(Dataset):
         return state
 
 
-class MultiH5Dataset(Dataset):
-    """Combine several x/y H5 files into one dataset."""
+class ParquetDataset(Dataset):
+    """Read a parquet file with UniFault-style samples/labels columns."""
 
-    def __init__(self, h5_paths, transform=None, target_transform=None,
+    def __init__(self, parquet_path, transform=None, target_transform=None,
                  as_tensor=True, return_index=False, strict_keys=False,
-                 check_same_shape=True):
-        if len(h5_paths) == 0:
-            raise ValueError("h5_paths is empty")
+                 require_targets=True):
+        self.parquet_path = parquet_path
+        self.data_path = parquet_path
+        self.file_format = "parquet"
+        self.transform = transform
+        self.target_transform = target_transform
+        self.as_tensor = as_tensor
+        self.return_index = return_index
+        self.strict_keys = strict_keys
+        self.require_targets = require_targets
 
-        self.h5_paths = list(h5_paths)
+        self.samples = None
+        self.labels = None
+
+        self._load_data()
+
+    def _load_data(self):
+        metadata = inspect_parquet_file(
+            self.parquet_path,
+            require_targets=self.require_targets,
+        )
+
+        table = pq.read_table(self.parquet_path)
+        self.samples = table["samples"].to_pylist()
+        self.has_targets = "labels" in table.column_names
+        self.labels = table["labels"].to_pylist() if self.has_targets else None
+
+        self.length = metadata["samples"]
+        self.x_shape = metadata["x_shape"][1:]
+        self.y_shape = metadata["y_shape"][1:] if self.has_targets else ()
+        self.x_dtype = metadata["x_dtype"]
+        self.y_dtype = metadata["y_dtype"]
+
+    def __len__(self):
+        return self.length
+
+    def __getitem__(self, index):
+        x = np.asarray(self.samples[index])
+        if self.has_targets:
+            y = np.asarray(self.labels[index])
+        else:
+            y = np.int64(0)
+
+        if self.as_tensor:
+            x = torch.from_numpy(x.copy())
+            if np.asarray(y).shape:
+                y = torch.from_numpy(np.asarray(y).copy())
+            else:
+                y = torch.tensor(y)
+
+        if self.transform is not None:
+            x = self.transform(x)
+        if self.target_transform is not None:
+            y = self.target_transform(y)
+
+        if self.return_index:
+            return x, y, index
+        return x, y
+
+    def close(self):
+        return None
+
+
+def build_dataset(data_path, **dataset_kwargs):
+    file_format = _get_file_format(data_path)
+    if file_format == "h5":
+        return H5Dataset(data_path, **dataset_kwargs)
+    return ParquetDataset(data_path, **dataset_kwargs)
+
+
+class MultiFileDataset(Dataset):
+    """Combine several H5/parquet files into one dataset."""
+
+    def __init__(self, data_paths, transform=None, target_transform=None,
+                 as_tensor=True, return_index=False, strict_keys=False,
+                 check_same_shape=True, require_targets=True):
+        if len(data_paths) == 0:
+            raise ValueError("data_paths is empty")
+
+        self.file_paths = list(data_paths)
         self.return_index = return_index
         self.datasets = []
         self.lengths = []
         self.cum_lengths = []
         self.length = 0
 
-        for h5_path in self.h5_paths:
-            dataset = H5Dataset(
-                h5_path,
+        for data_path in self.file_paths:
+            dataset = build_dataset(
+                data_path,
                 transform=transform,
                 target_transform=target_transform,
                 as_tensor=as_tensor,
                 return_index=False,
                 strict_keys=strict_keys,
+                require_targets=require_targets,
             )
             self.datasets.append(dataset)
             self.lengths.append(len(dataset))
@@ -291,11 +533,15 @@ class MultiH5Dataset(Dataset):
     def _check_same_shape(self):
         for dataset in self.datasets:
             if dataset.x_shape != self.x_shape:
-                raise ValueError("x_shape mismatch: %s vs %s"
-                                 % (dataset.x_shape, self.x_shape))
+                raise ValueError(
+                    "x_shape mismatch: %s vs %s"
+                    % (dataset.x_shape, self.x_shape)
+                )
             if dataset.y_shape != self.y_shape:
-                raise ValueError("y_shape mismatch: %s vs %s"
-                                 % (dataset.y_shape, self.y_shape))
+                raise ValueError(
+                    "y_shape mismatch: %s vs %s"
+                    % (dataset.y_shape, self.y_shape)
+                )
 
     def __len__(self):
         return self.length
@@ -326,17 +572,47 @@ class MultiH5Dataset(Dataset):
             dataset.close()
 
 
-def build_h5_dataloader(h5_path, batch_size=64, shuffle=False, num_workers=0,
-                        drop_last=False, pin_memory=False, **dataset_kwargs):
+class MultiH5Dataset(MultiFileDataset):
+    """Backward-compatible alias for multi-file H5 loading."""
+
+    def __init__(self, h5_paths, **kwargs):
+        super().__init__(h5_paths, **kwargs)
+        self.h5_paths = list(h5_paths)
+
+
+class MultiParquetDataset(MultiFileDataset):
+    def __init__(self, parquet_paths, **kwargs):
+        super().__init__(parquet_paths, **kwargs)
+        self.parquet_paths = list(parquet_paths)
+
+
+def dataset_file_paths(dataset):
+    if hasattr(dataset, "file_paths"):
+        return list(dataset.file_paths)
+    if hasattr(dataset, "h5_paths"):
+        return list(dataset.h5_paths)
+    if hasattr(dataset, "parquet_paths"):
+        return list(dataset.parquet_paths)
+    if hasattr(dataset, "data_path"):
+        return [dataset.data_path]
+    if hasattr(dataset, "h5_path"):
+        return [dataset.h5_path]
+    if hasattr(dataset, "parquet_path"):
+        return [dataset.parquet_path]
+    raise TypeError("Unsupported dataset type: %s" % type(dataset).__name__)
+
+
+def build_file_dataloader(data_path, batch_size=64, shuffle=False, num_workers=0,
+                          drop_last=False, pin_memory=False, **dataset_kwargs):
     check_same_shape = dataset_kwargs.pop("check_same_shape", True)
-    if isinstance(h5_path, (list, tuple)):
-        dataset = MultiH5Dataset(
-            h5_path,
+    if isinstance(data_path, (list, tuple)):
+        dataset = MultiFileDataset(
+            data_path,
             check_same_shape=check_same_shape,
             **dataset_kwargs
         )
     else:
-        dataset = H5Dataset(h5_path, **dataset_kwargs)
+        dataset = build_dataset(data_path, **dataset_kwargs)
 
     return DataLoader(
         dataset,
@@ -345,6 +621,33 @@ def build_h5_dataloader(h5_path, batch_size=64, shuffle=False, num_workers=0,
         num_workers=num_workers,
         drop_last=drop_last,
         pin_memory=pin_memory,
+    )
+
+
+def build_h5_dataloader(h5_path, batch_size=64, shuffle=False, num_workers=0,
+                        drop_last=False, pin_memory=False, **dataset_kwargs):
+    return build_file_dataloader(
+        h5_path,
+        batch_size=batch_size,
+        shuffle=shuffle,
+        num_workers=num_workers,
+        drop_last=drop_last,
+        pin_memory=pin_memory,
+        **dataset_kwargs
+    )
+
+
+def build_parquet_dataloader(parquet_path, batch_size=64, shuffle=False,
+                             num_workers=0, drop_last=False, pin_memory=False,
+                             **dataset_kwargs):
+    return build_file_dataloader(
+        parquet_path,
+        batch_size=batch_size,
+        shuffle=shuffle,
+        num_workers=num_workers,
+        drop_last=drop_last,
+        pin_memory=pin_memory,
+        **dataset_kwargs
     )
 
 

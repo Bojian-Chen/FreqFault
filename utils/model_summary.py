@@ -1,3 +1,11 @@
+def format_param_count(value):
+    if value >= 1_000_000:
+        return "%.2fM" % (value / 1_000_000)
+    if value >= 1_000:
+        return "%.2fK" % (value / 1_000)
+    return str(int(value))
+
+
 def count_parameters(model):
     total_params = sum(parameter.numel() for parameter in model.parameters())
     trainable_params = sum(
@@ -30,9 +38,9 @@ def format_model_summary(model, name="model"):
     summary = count_parameters(model)
     lines = [
         "Model size [%s]" % name,
-        "  total parameters:    %s" % f"{summary['total_params']:,}",
-        "  trainable parameters:%s" % f"{summary['trainable_params']:,}".rjust(12),
-        "  buffers:             %s" % f"{summary['buffer_params']:,}",
+        "  total parameters:    %s" % format_param_count(summary["total_params"]),
+        "  trainable parameters:%s" % format_param_count(summary["trainable_params"]).rjust(12),
+        "  buffers:             %s" % format_param_count(summary["buffer_params"]),
         "  parameter size:      %.2f MB" % summary["parameter_mb"],
         "  buffer size:         %.2f MB" % summary["buffer_mb"],
         "  estimated total:     %.2f MB" % summary["total_mb"],
