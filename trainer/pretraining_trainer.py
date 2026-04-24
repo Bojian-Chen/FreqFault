@@ -15,6 +15,18 @@ from utils.progress import iter_batches
 from utils.scheduler import build_scheduler
 
 
+def _save_pretrain_result(path, args, best_loss, best_path):
+    lines = [
+        "stage: pretrain",
+        "pretrain_method: %s" % args.pretrain_method,
+        "best_val_loss: %.6f" % best_loss,
+        "best_checkpoint: %s" % best_path,
+    ]
+    with open(path, "w", encoding="utf-8") as file:
+        file.write("\n".join(lines))
+        file.write("\n")
+
+
 def _batch_to_x(batch, device):
     if isinstance(batch, (list, tuple)):
         x = batch[0]
@@ -93,7 +105,7 @@ def _run_epoch(args, model, loader, device, epoch, total_epochs,
 
 def train_pretraining(args, train_loader, val_loader, device):
     if args.pretrain_epochs <= 0:
-        return {"best_path": "", "last_path": ""}
+        return {"best_path": ""}
 
     model = _build_model(args).to(device)
     print_model_summary(
@@ -118,7 +130,6 @@ def train_pretraining(args, train_loader, val_loader, device):
 
     best_loss = float("inf")
     best_path = os.path.join(args.pretrain_dir, "best_pretrain.pt")
-    last_path = os.path.join(args.pretrain_dir, "last_pretrain.pt")
     for epoch in range(1, args.pretrain_epochs + 1):
         train_loss = _run_epoch(
             args,
@@ -149,27 +160,6 @@ def train_pretraining(args, train_loader, val_loader, device):
             % (epoch, args.pretrain_epochs, train_loss, val_loss)
         )
 
-        epoch_path = os.path.join(args.pretrain_dir, "pretrain-epoch=%03d.pt" % epoch)
-        save_checkpoint(
-            epoch_path,
-            model,
-            optimizer=optimizer,
-            scheduler=scheduler,
-            epoch=epoch,
-            metric=val_loss,
-            args=args,
-            extra={"pretrain_method": args.pretrain_method},
-        )
-        save_checkpoint(
-            last_path,
-            model,
-            optimizer=optimizer,
-            scheduler=scheduler,
-            epoch=epoch,
-            metric=val_loss,
-            args=args,
-            extra={"pretrain_method": args.pretrain_method},
-        )
         if val_loss < best_loss:
             best_loss = val_loss
             save_checkpoint(
@@ -183,4 +173,10 @@ def train_pretraining(args, train_loader, val_loader, device):
                 extra={"pretrain_method": args.pretrain_method},
             )
 
-    return {"best_path": best_path, "last_path": last_path}
+    _save_pretrain_result(
+        os.path.join(args.pretrain_dir, "final_result.txt"),
+        args,
+        best_loss,
+        best_path,
+    )
+    return {"best_path": best_path}

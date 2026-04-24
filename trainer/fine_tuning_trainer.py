@@ -16,6 +16,24 @@ from utils.progress import iter_batches
 from utils.scheduler import build_scheduler
 
 
+def _save_finetune_result(path, best_val_f1, best_path, test_metrics):
+    lines = [
+        "stage: finetune",
+        "best_val_macro_f1: %.6f" % best_val_f1,
+        "best_checkpoint: %s" % best_path,
+    ]
+    if test_metrics:
+        lines.extend([
+            "test_loss: %.6f" % test_metrics["loss"],
+            "test_accuracy: %.6f" % test_metrics["accuracy"],
+            "test_macro_f1: %.6f" % test_metrics["macro_f1"],
+        ])
+
+    with open(path, "w", encoding="utf-8") as file:
+        file.write("\n".join(lines))
+        file.write("\n")
+
+
 def _batch_to_xy(batch, device):
     if isinstance(batch, dict):
         x = batch["x"]
@@ -159,7 +177,6 @@ def train_finetuning(args, train_loader, val_loader, test_loader, device,
 
     best_f1 = -1.0
     best_path = os.path.join(args.finetune_dir, "best_finetune.pt")
-    last_path = os.path.join(args.finetune_dir, "last_finetune.pt")
     history = {
         "train_loss": [],
         "val_loss": [],
@@ -213,25 +230,6 @@ def train_finetuning(args, train_loader, val_loader, test_loader, device,
             )
         )
 
-        epoch_path = os.path.join(args.finetune_dir, "finetune-epoch=%03d.pt" % epoch)
-        save_checkpoint(
-            epoch_path,
-            model,
-            optimizer=optimizer,
-            scheduler=scheduler,
-            epoch=epoch,
-            metric=val_metrics["macro_f1"],
-            args=args,
-        )
-        save_checkpoint(
-            last_path,
-            model,
-            optimizer=optimizer,
-            scheduler=scheduler,
-            epoch=epoch,
-            metric=val_metrics["macro_f1"],
-            args=args,
-        )
         if val_metrics["macro_f1"] > best_f1:
             best_f1 = val_metrics["macro_f1"]
             epochs_without_improvement = 0
@@ -277,9 +275,14 @@ def train_finetuning(args, train_loader, val_loader, test_loader, device,
     else:
         test_metrics = {}
 
+    _save_finetune_result(
+        os.path.join(args.finetune_dir, "final_result.txt"),
+        best_f1,
+        best_path,
+        test_metrics,
+    )
     return {
         "best_path": best_path,
-        "last_path": last_path,
         "best_val_f1": best_f1,
         "test_metrics": test_metrics,
     }

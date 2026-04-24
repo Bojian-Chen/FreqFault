@@ -19,7 +19,7 @@ def build_parser():
     parser.add_argument(
         "--stage",
         choices=["pretrain", "finetune", "all"],
-        default="pretrain",
+        default="all",
     )
 
     # Data paths and dataset selection.
@@ -39,7 +39,7 @@ def build_parser():
         "--pretrain_data_ids",
         nargs="*",
         # default=['CWRU', 'FEMTO', 'XJTUSY', 'UO', 'PU', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'HITSM_SpectraQuest', 'HITSM_self_built', "M01", "M02", "M03"],
-        default=['CWRU', 'FEMTO', 'HITSM_self_built', 'HITSM_SpectraQuest', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'PU', 'TORINO_FD', 'UO', 'XJTUSY'],
+        default=['CWRU', 'FEMTO', 'HITSM_self_built', 'HITSM_SpectraQuest', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'PU', 'TORINO_FD', 'UO', 'XJTUSY', 'mixed'],
         help="Dataset folders under pretrain_data_dir. Empty means auto-detect all.",
     )
     parser.add_argument(
@@ -79,9 +79,10 @@ def build_parser():
     parser.add_argument("--decoder_heads", type=int, default=4)
 
     # Optimization and dataloader settings.
-    parser.add_argument("--batch_size", type=int, default=1024)
+    parser.add_argument("--pretrain_batch_size", type=int, default=512)
+    parser.add_argument("--finetune_batch_size", type=int, default=64)
     parser.add_argument("--pretrain_epochs", type=int, default=5)
-    parser.add_argument("--finetune_epochs", type=int, default=20)
+    parser.add_argument("--finetune_epochs", type=int, default=200)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--weight_decay", type=float, default=1e-5)
     parser.add_argument("--num_workers", type=int, default=16)
@@ -105,29 +106,32 @@ def build_parser():
     parser.add_argument(
         "--early_stopping_patience",
         type=int,
-        default=50,
+        default=10,
         help="Fine-tuning early stopping patience in epochs. Use 0 to disable.",
     )
 
     # Data preprocessing and augmentation.
     parser.add_argument(
-        "--normalize_per_sample",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="Apply per-sample per-channel standardization.",
-    )
-    parser.add_argument(
-        "--augment",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="Enable data augmentation on the train split.",
+        "--data_normalize",
+        choices=[
+            "none",
+            "sample_zscore",
+            "sample_minmax",
+            "train_zscore",
+            "train_minmax",
+        ],
+        default="train_minmax",
+        help=(
+            "Normalization mode: none, per-sample z-score, per-sample min-max, "
+            "train-set z-score, or train-set min-max."
+        ),
     )
     parser.add_argument(
         "--augment_methods",
         nargs="*",
         default=[],
         choices=["jitter", "scale", "shift"],
-        help="Augmentations to enable for the train split.",
+        help="Train-split augmentations. Empty means no augmentation.",
     )
     parser.add_argument("--jitter_std", type=float, default=0.01)
     parser.add_argument("--scale_std", type=float, default=0.1)
@@ -142,7 +146,7 @@ def build_parser():
     parser.add_argument(
         "--precision",
         choices=["fp32", "fp16", "bf16"],
-        default="bf16",
+        default="fp32",
     )
     # Debugging shortcuts. Use 0 to disable limits.
     parser.add_argument(
@@ -172,6 +176,9 @@ def parse_args():
     config_args, _ = parser.parse_known_args()
     config = load_yaml_config(config_args.config)
     if config:
+        if "batch_size" in config:
+            config.setdefault("pretrain_batch_size", config["batch_size"])
+            config.setdefault("finetune_batch_size", config["batch_size"])
         valid_dests = {
             action.dest
             for action in parser._actions

@@ -9,6 +9,7 @@ from utils.config import save_args_yaml
 from utils.data_loader import DummyTarget
 from utils.data_loader import SUPPORTED_SPLIT_EXTENSIONS
 from utils.data_loader import build_file_dataloader
+from utils.data_loader import compute_dataset_stats
 from utils.data_loader import build_transform
 from utils.data_loader import dataset_entries
 from utils.data_loader import infer_num_classes_from_file
@@ -144,6 +145,46 @@ def _find_split_paths(data_dir, data_ids, split, require_targets):
     return paths
 
 
+def _list_supported_files(directory):
+    if not os.path.isdir(directory):
+        return []
+    paths = []
+    for name in sorted(os.listdir(directory)):
+        path = os.path.join(directory, name)
+        if os.path.isfile(path) and path.lower().endswith(SUPPORTED_SPLIT_EXTENSIONS):
+            paths.append(path)
+    return paths
+
+
+def _is_matching_mixed_file(data_path, data_ids):
+    if data_ids == ["."]:
+        return True
+
+    file_name = os.path.splitext(os.path.basename(data_path))[0]
+    if not file_name.startswith("mixup_"):
+        return False
+
+    selected_ids = sorted(set(data_ids))
+    for index, left_id in enumerate(selected_ids):
+        for right_id in selected_ids[index + 1:]:
+            if file_name == "mixup_%s_%s" % (left_id, right_id):
+                return True
+            if file_name == "mixup_%s_%s" % (right_id, left_id):
+                return True
+    return False
+
+
+def _find_mixed_train_paths(data_dir, data_ids):
+    mixed_dir = os.path.join(data_dir, "mixed")
+    paths = []
+    for data_path in _list_supported_files(mixed_dir):
+        if not _is_matching_mixed_file(data_path, data_ids):
+            continue
+        if _is_valid_split(data_path, require_targets=False):
+            paths.append(data_path)
+    return paths
+
+
 def _path_to_data_id(data_dir, data_path):
     rel_path = os.path.relpath(data_path, data_dir)
     parts = rel_path.split(os.sep)
@@ -166,38 +207,72 @@ def _data_tag(data_ids):
     return "-".join(data_ids)
 
 
+def _uses_parquet(data_paths):
+    return any(path.lower().endswith(".parquet") for path in data_paths)
+
+
+def _stage_batch_size(args, require_targets):
+    if require_targets:
+        return args.finetune_batch_size
+    return args.pretrain_batch_size
+
+
 def build_dataloaders(args, device, data_dir, data_ids, require_targets):
     data_ids = _resolve_data_ids(data_dir, data_ids)
     dataloaders = {}
     target_transform = None if require_targets else DummyTarget()
+    split_paths_map = {}
+    batch_size = _stage_batch_size(args, require_targets)
 
     for split in SPLIT_NAMES:
-        data_paths = _find_split_paths(
+        split_paths_map[split] = _find_split_paths(
             data_dir,
             data_ids,
             split,
             require_targets=require_targets,
         )
+        if split == "train" and not require_targets:
+            split_paths_map[split].extend(_find_mixed_train_paths(data_dir, data_ids))
+
+    dataset_stats = compute_dataset_stats(
+        split_paths_map.get("train", []),
+        data_normalize=args.data_normalize,
+        target_seq_len=args.target_seq_len,
+    )
+
+    for split in SPLIT_NAMES:
+        data_paths = split_paths_map[split]
         if len(data_paths) == 0:
             continue
 
+        uses_parquet = _uses_parquet(data_paths)
+        num_workers = args.num_workers
+        persistent_workers = (device.type == "cuda")
+        if uses_parquet and num_workers > 0:
+            print(
+                "Parquet detected on %s split; forcing num_workers=0 to avoid worker OOM from duplicated row-group caches."
+                % split
+            )
+            num_workers = 0
+            persistent_workers = False
+
         transform = build_transform(
-            normalize_per_sample=args.normalize_per_sample,
-            augment=(split == "train" and args.augment),
+            data_normalize=args.data_normalize,
+            augment_methods=(args.augment_methods if split == "train" else []),
             jitter_std=args.jitter_std,
             scale_std=args.scale_std,
             shift_ratio=args.shift_ratio,
             augment_probability=args.augment_probability,
             target_seq_len=args.target_seq_len,
-            augment_methods=args.augment_methods,
+            dataset_stats=dataset_stats,
         )
         dataloaders[split] = build_file_dataloader(
             data_paths,
-            batch_size=args.batch_size,
+            batch_size=batch_size,
             shuffle=(split == "train"),
-            num_workers=args.num_workers,
+            num_workers=num_workers,
             pin_memory=(device.type == "cuda"),
-            persistent_workers=(device.type == "cuda"),
+            persistent_workers=persistent_workers,
             check_same_shape=False,
             require_targets=require_targets,
             transform=transform,
@@ -217,11 +292,14 @@ def infer_num_classes(dataset):
     return max_num_classes
 
 
-def infer_data_shape(args, train_loader):
+def infer_data_shape(args, train_loader, infer_labels=True):
     x, _ = train_loader.dataset[0]
     args.num_channels = int(x.shape[0])
     args.seq_len = int(x.shape[-1])
-    args.num_classes = infer_num_classes(train_loader.dataset)
+    if infer_labels:
+        args.num_classes = infer_num_classes(train_loader.dataset)
+    else:
+        args.num_classes = 0
 
     if args.seq_len % args.patch_size != 0:
         raise ValueError(
@@ -294,11 +372,18 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
         )
     )
     print(
-        "  Data transform: normalize_per_sample=%s train_augment=%s augment_methods=%s"
+        "  Data transform: data_normalize=%s augment_methods=%s"
         % (
-            args.normalize_per_sample,
-            args.augment,
+            args.data_normalize,
             ",".join(args.augment_methods) if args.augment_methods else "none",
+        )
+    )
+    print(
+        "  Batch size: pretrain=%d finetune=%d current=%d"
+        % (
+            args.pretrain_batch_size,
+            args.finetune_batch_size,
+            _stage_batch_size(args, role == "Fine-tuning"),
         )
     )
     print(
@@ -405,7 +490,7 @@ def run(args):
 
     pretrained_path = args.pretrained_path
     if pretrain_loaders is not None:
-        infer_data_shape(args, pretrain_loaders["train"])
+        infer_data_shape(args, pretrain_loaders["train"], infer_labels=False)
         print_run_summary(
             args,
             "Pretraining",
@@ -429,7 +514,7 @@ def run(args):
         pretrained_path = result["best_path"] or pretrained_path
 
     if finetune_loaders is not None:
-        infer_data_shape(args, finetune_loaders["train"])
+        infer_data_shape(args, finetune_loaders["train"], infer_labels=True)
         print_run_summary(
             args,
             "Fine-tuning",

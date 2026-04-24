@@ -111,6 +111,33 @@ class PerSampleNormalize:
         return (x - mean) / std.clamp_min(self.eps)
 
 
+class PerSampleMinMaxNormalize:
+    def __init__(self, eps=1e-6):
+        self.eps = float(eps)
+
+    def __call__(self, x):
+        min_value = x.amin(dim=-1, keepdim=True)
+        max_value = x.amax(dim=-1, keepdim=True)
+        return (x - min_value) / (max_value - min_value).clamp_min(self.eps)
+
+
+class DatasetStatsNormalize:
+    def __init__(self, mode, stats, eps=1e-6):
+        self.mode = mode
+        self.stats = stats
+        self.eps = float(eps)
+
+    def __call__(self, x):
+        if self.mode == "train_zscore":
+            mean = self.stats["mean"].to(device=x.device, dtype=x.dtype).unsqueeze(-1)
+            std = self.stats["std"].to(device=x.device, dtype=x.dtype).unsqueeze(-1)
+            return (x - mean) / std.clamp_min(self.eps)
+
+        min_value = self.stats["min"].to(device=x.device, dtype=x.dtype).unsqueeze(-1)
+        max_value = self.stats["max"].to(device=x.device, dtype=x.dtype).unsqueeze(-1)
+        return (x - min_value) / (max_value - min_value).clamp_min(self.eps)
+
+
 class DummyTarget:
     def __init__(self, value=0):
         self.value = int(value)
@@ -119,13 +146,17 @@ class DummyTarget:
         return torch.tensor(self.value, dtype=torch.long)
 
 
-def build_transform(normalize_per_sample=True, augment=False,
+def build_base_transform(target_seq_len=0):
+    return ComposeTransforms([ToChannelFirst(), ResampleLength(target_seq_len)])
+
+
+def build_transform(data_normalize="none", augment_methods=None,
                     jitter_std=0.01, scale_std=0.1, shift_ratio=0.05,
                     augment_probability=0.5, target_seq_len=0,
-                    augment_methods=None):
-    transforms = [ToChannelFirst(), ResampleLength(target_seq_len)]
+                    dataset_stats=None):
+    transforms = [build_base_transform(target_seq_len)]
     methods = list(augment_methods or [])
-    if augment and methods:
+    if methods:
         transforms.append(TimeSeriesAugment(
             methods=methods,
             jitter_std=jitter_std,
@@ -133,8 +164,16 @@ def build_transform(normalize_per_sample=True, augment=False,
             shift_ratio=shift_ratio,
             probability=augment_probability,
         ))
-    if normalize_per_sample:
+
+    if data_normalize == "sample_zscore":
         transforms.append(PerSampleNormalize())
+    elif data_normalize == "sample_minmax":
+        transforms.append(PerSampleMinMaxNormalize())
+    elif data_normalize in ["train_zscore", "train_minmax"]:
+        if dataset_stats is None:
+            raise ValueError("dataset_stats is required for %s" % data_normalize)
+        transforms.append(DatasetStatsNormalize(data_normalize, dataset_stats))
+
     return ComposeTransforms(transforms)
 
 
@@ -262,8 +301,11 @@ def _load_labels(data_path):
             return np.asarray(h5_file["y"][:])
 
     _require_pyarrow()
-    table = pq.read_table(data_path, columns=["labels"])
-    return np.asarray(table["labels"].to_pylist())
+    parquet_file = pq.ParquetFile(data_path)
+    labels = []
+    for batch in parquet_file.iter_batches(batch_size=4096, columns=["labels"]):
+        labels.extend(batch.column(0).to_pylist())
+    return np.asarray(labels)
 
 
 def infer_num_classes_from_file(data_path):
@@ -275,6 +317,67 @@ def infer_num_classes_from_file(data_path):
     if labels.size == 0:
         return 0
     return int(labels.max()) + 1
+
+
+def compute_dataset_stats(data_paths, data_normalize="none", target_seq_len=0):
+    if data_normalize not in ["train_zscore", "train_minmax"]:
+        return None
+    if len(data_paths) == 0:
+        raise ValueError("data_paths is empty")
+
+    base_transform = build_base_transform(target_seq_len)
+    sum_x = None
+    sum_x2 = None
+    min_x = None
+    max_x = None
+    count = 0
+
+    for data_path in data_paths:
+        dataset = build_dataset(
+            data_path,
+            transform=base_transform,
+            target_transform=None,
+            as_tensor=True,
+            return_index=False,
+            require_targets=False,
+        )
+        try:
+            for index in range(len(dataset)):
+                x, _ = dataset[index]
+                x = x.float()
+                if data_normalize == "train_zscore":
+                    x_sum = x.sum(dim=-1)
+                    x_sum2 = (x * x).sum(dim=-1)
+                    if sum_x is None:
+                        sum_x = x_sum
+                        sum_x2 = x_sum2
+                    else:
+                        sum_x += x_sum
+                        sum_x2 += x_sum2
+                    count += int(x.shape[-1])
+                else:
+                    current_min = x.amin(dim=-1)
+                    current_max = x.amax(dim=-1)
+                    if min_x is None:
+                        min_x = current_min
+                        max_x = current_max
+                    else:
+                        min_x = torch.minimum(min_x, current_min)
+                        max_x = torch.maximum(max_x, current_max)
+        finally:
+            dataset.close()
+
+    if data_normalize == "train_zscore":
+        if count <= 0:
+            raise ValueError("Could not compute train-set z-score statistics")
+        mean = sum_x / float(count)
+        variance = sum_x2 / float(count) - mean * mean
+        variance = torch.clamp(variance, min=0.0)
+        return {"mean": mean, "std": torch.sqrt(variance)}
+
+    if min_x is None or max_x is None:
+        raise ValueError("Could not compute train-set min-max statistics")
+    return {"min": min_x, "max": max_x}
 
 
 class H5Dataset(Dataset):
@@ -289,11 +392,12 @@ class H5Dataset(Dataset):
         self.return_index = return_index
         self.require_targets = require_targets
         self.length = metadata["samples"]
-        self.has_targets = metadata["has_targets"]
+        self.source_has_targets = metadata["has_targets"]
+        self.has_targets = bool(require_targets and self.source_has_targets)
         self.x_shape = metadata["x_shape"][1:]
         self.y_shape = metadata["y_shape"][1:] if self.has_targets else ()
         self.x_dtype = metadata["x_dtype"]
-        self.y_dtype = metadata["y_dtype"]
+        self.y_dtype = metadata["y_dtype"] if self.has_targets else None
 
         self.h5_file = None
         self.x_data = None
@@ -356,23 +460,57 @@ class ParquetDataset(Dataset):
         self.return_index = return_index
         self.require_targets = require_targets
         self.length = metadata["samples"]
-        self.has_targets = metadata["has_targets"]
+        self.source_has_targets = metadata["has_targets"]
+        self.has_targets = bool(require_targets and self.source_has_targets)
         self.x_shape = metadata["x_shape"][1:]
         self.y_shape = metadata["y_shape"][1:] if self.has_targets else ()
         self.x_dtype = metadata["x_dtype"]
-        self.y_dtype = metadata["y_dtype"]
+        self.y_dtype = metadata["y_dtype"] if self.has_targets else None
+        self.row_group_lengths = self._get_row_group_lengths()
+        self.row_group_cum_lengths = np.cumsum(self.row_group_lengths, dtype=np.int64)
+        self.parquet_file = None
+        self.cached_row_group_index = None
+        self.cached_table = None
 
+    def _get_row_group_lengths(self):
         _require_pyarrow()
-        table = pq.read_table(parquet_path)
-        self.samples = table["samples"].to_pylist()
-        self.labels = table["labels"].to_pylist() if self.has_targets else None
+        parquet_file = pq.ParquetFile(self.data_path)
+        lengths = []
+        for row_group_index in range(parquet_file.metadata.num_row_groups):
+            row_group = parquet_file.metadata.row_group(row_group_index)
+            lengths.append(int(row_group.num_rows))
+        return lengths
+
+    def _open_file(self):
+        if self.parquet_file is None:
+            self.parquet_file = pq.ParquetFile(self.data_path)
+
+    def _locate_row_group(self, index):
+        row_group_index = int(np.searchsorted(self.row_group_cum_lengths, index, side="right"))
+        row_group_start = 0 if row_group_index == 0 else int(self.row_group_cum_lengths[row_group_index - 1])
+        local_index = int(index - row_group_start)
+        return row_group_index, local_index
+
+    def _load_row_group(self, row_group_index):
+        self._open_file()
+        if self.cached_row_group_index == row_group_index and self.cached_table is not None:
+            return self.cached_table
+
+        columns = ["samples"]
+        if self.has_targets:
+            columns.append("labels")
+        self.cached_table = self.parquet_file.read_row_group(row_group_index, columns=columns)
+        self.cached_row_group_index = row_group_index
+        return self.cached_table
 
     def __len__(self):
         return self.length
 
     def __getitem__(self, index):
-        x = np.asarray(self.samples[index])
-        y = np.asarray(self.labels[index]) if self.has_targets else np.int64(0)
+        row_group_index, local_index = self._locate_row_group(index)
+        table = self._load_row_group(row_group_index)
+        x = np.asarray(table["samples"][local_index].as_py())
+        y = np.asarray(table["labels"][local_index].as_py()) if self.has_targets else np.int64(0)
 
         if self.as_tensor:
             x = torch.from_numpy(x.copy())
@@ -388,7 +526,16 @@ class ParquetDataset(Dataset):
         return x, y
 
     def close(self):
-        return None
+        self.parquet_file = None
+        self.cached_row_group_index = None
+        self.cached_table = None
+
+    def __getstate__(self):
+        state = self.__dict__.copy()
+        state["parquet_file"] = None
+        state["cached_row_group_index"] = None
+        state["cached_table"] = None
+        return state
 
 
 def build_dataset(data_path, **dataset_kwargs):

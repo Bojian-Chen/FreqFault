@@ -12,6 +12,17 @@
 - 每个 epoch 的 train / val / test 进度条
 - 每次实验保存 `args.yaml`
 
+其中 H5 和 parquet 都是懒加载读取；parquet 会按 row group 缓存当前块，而不是在初始化时整文件进内存。
+
+数据预处理约定：
+
+- `--data_normalize none`：不做归一化
+- `--data_normalize sample_zscore`：每个样本自身 z-score
+- `--data_normalize sample_minmax`：每个样本自身 min-max
+- `--data_normalize train_zscore`：使用训练集统计量做 z-score
+- `--data_normalize train_minmax`：使用训练集统计量做 min-max
+- `--augment_methods` 为空时不做数据增强；只有 `train` split 会应用增强
+
 ## 基本用法
 
 预训练：
