@@ -156,30 +156,10 @@ def _list_supported_files(directory):
     return paths
 
 
-def _is_matching_mixed_file(data_path, data_ids):
-    if data_ids == ["."]:
-        return True
-
-    file_name = os.path.splitext(os.path.basename(data_path))[0]
-    if not file_name.startswith("mixup_"):
-        return False
-
-    selected_ids = sorted(set(data_ids))
-    for index, left_id in enumerate(selected_ids):
-        for right_id in selected_ids[index + 1:]:
-            if file_name == "mixup_%s_%s" % (left_id, right_id):
-                return True
-            if file_name == "mixup_%s_%s" % (right_id, left_id):
-                return True
-    return False
-
-
-def _find_mixed_train_paths(data_dir, data_ids):
+def _find_mixed_train_paths(data_dir):
     mixed_dir = os.path.join(data_dir, "mixed")
     paths = []
     for data_path in _list_supported_files(mixed_dir):
-        if not _is_matching_mixed_file(data_path, data_ids):
-            continue
         if _is_valid_split(data_path, require_targets=False):
             paths.append(data_path)
     return paths
@@ -231,8 +211,8 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
             split,
             require_targets=require_targets,
         )
-        if split == "train" and not require_targets:
-            split_paths_map[split].extend(_find_mixed_train_paths(data_dir, data_ids))
+        if split == "train" and not require_targets and "mixed" in data_ids:
+            split_paths_map[split].extend(_find_mixed_train_paths(data_dir))
 
     dataset_stats = compute_dataset_stats(
         split_paths_map.get("train", []),

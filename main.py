@@ -39,13 +39,13 @@ def build_parser():
         "--pretrain_data_ids",
         nargs="*",
         # default=['CWRU', 'FEMTO', 'XJTUSY', 'UO', 'PU', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'HITSM_SpectraQuest', 'HITSM_self_built', "M01", "M02", "M03"],
-        default=['CWRU', 'FEMTO', 'HITSM_self_built', 'HITSM_SpectraQuest', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'PU', 'TORINO_FD', 'UO', 'XJTUSY', 'mixed'],
+        default=['CWRU', 'FEMTO', 'HITSM_self_built', 'HITSM_SpectraQuest', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'PU', 'TORINO_FD', 'UO', 'XJTUSY','mixed'],
         help="Dataset folders under pretrain_data_dir. Empty means auto-detect all.",
     )
     parser.add_argument(
         "--finetune_data_ids",
         nargs="*",
-        default=['IMS_FD'],
+        default=['M02'],
         help="Dataset folders under finetune_data_dir. Empty means auto-detect all.",
     )
     parser.add_argument(
@@ -120,7 +120,7 @@ def build_parser():
             "train_zscore",
             "train_minmax",
         ],
-        default="train_minmax",
+        default="sample_zscore",
         help=(
             "Normalization mode: none, per-sample z-score, per-sample min-max, "
             "train-set z-score, or train-set min-max."
@@ -146,7 +146,7 @@ def build_parser():
     parser.add_argument(
         "--precision",
         choices=["fp32", "fp16", "bf16"],
-        default="fp32",
+        default="fp16",
     )
     # Debugging shortcuts. Use 0 to disable limits.
     parser.add_argument(
