@@ -3,7 +3,7 @@ import os
 import numpy as np
 import torch
 
-from model.model_unifault import Transformer_bkbone
+from model.factory import build_model
 from utils.checkpoint import load_checkpoint
 from utils.checkpoint import load_matching_weights
 from utils.checkpoint import save_checkpoint
@@ -35,17 +35,21 @@ def _save_finetune_result(path, best_val_f1, best_path, test_metrics):
 
 
 def _batch_to_xy(batch, device):
+    freq_mask = None
     if isinstance(batch, dict):
         x = batch["x"]
         y = batch["y"]
+        freq_mask = batch.get("freq_mask")
     else:
         x, y = batch[:2]
 
     x = x.float().to(device)
     y = y.to(device)
+    if freq_mask is not None:
+        freq_mask = freq_mask.to(device)
     if y.ndim > 1:
         y = y.argmax(dim=1)
-    return x, y.long()
+    return x, y.long(), freq_mask
 
 
 def macro_f1_score(targets, preds, num_classes):
@@ -99,12 +103,15 @@ def _run_epoch(args, model, loader, device, phase, epoch=None,
         description = "Finetune %s %03d/%03d" % (phase, epoch, total_epochs)
 
     for _, batch, progress_bar in iter_batches(loader, limit, description):
-        x, y = _batch_to_xy(batch, device)
+        x, y, freq_mask = _batch_to_xy(batch, device)
 
         if is_train:
             optimizer.zero_grad(set_to_none=True)
             with autocast_context(args, device):
-                logits = model.classify(x)
+                if getattr(args, "model_arch", "unifault") == "freq_moe":
+                    logits = model.classify(x, freq_mask=freq_mask)
+                else:
+                    logits = model.classify(x)
                 loss = classification_loss(logits, y)
             optimizer_step(
                 loss,
@@ -118,7 +125,10 @@ def _run_epoch(args, model, loader, device, phase, epoch=None,
         else:
             with torch.no_grad():
                 with autocast_context(args, device):
-                    logits = model.classify(x)
+                    if getattr(args, "model_arch", "unifault") == "freq_moe":
+                        logits = model.classify(x, freq_mask=freq_mask)
+                    else:
+                        logits = model.classify(x)
                     loss = classification_loss(logits, y)
 
         preds = logits.argmax(dim=1)
@@ -151,7 +161,7 @@ def _run_epoch(args, model, loader, device, phase, epoch=None,
 
 def train_finetuning(args, train_loader, val_loader, test_loader, device,
                      pretrained_path=""):
-    model = Transformer_bkbone(args).to(device)
+    model = build_model(args).to(device)
     print_model_summary(
         model,
         name="fine-tuning",

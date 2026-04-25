@@ -53,6 +53,11 @@ class ResampleLength:
         return x.squeeze(0).contiguous()
 
 
+class FFTMagnitude:
+    def __call__(self, x):
+        return torch.fft.rfft(x.float(), dim=-1).abs().contiguous()
+
+
 class TimeSeriesAugment:
     def __init__(self, methods=None, jitter_std=0.01, scale_std=0.1,
                  shift_ratio=0.05, probability=0.5):
@@ -146,15 +151,20 @@ class DummyTarget:
         return torch.tensor(self.value, dtype=torch.long)
 
 
-def build_base_transform(target_seq_len=0):
-    return ComposeTransforms([ToChannelFirst(), ResampleLength(target_seq_len)])
+def build_base_transform(target_seq_len=0, input_domain="time"):
+    transforms = [ToChannelFirst()]
+    if input_domain == "fft_mag":
+        transforms.append(FFTMagnitude())
+    else:
+        transforms.append(ResampleLength(target_seq_len))
+    return ComposeTransforms(transforms)
 
 
 def build_transform(data_normalize="none", augment_methods=None,
                     jitter_std=0.01, scale_std=0.1, shift_ratio=0.05,
                     augment_probability=0.5, target_seq_len=0,
-                    dataset_stats=None):
-    transforms = [build_base_transform(target_seq_len)]
+                    dataset_stats=None, input_domain="time"):
+    transforms = [ToChannelFirst()]
     methods = list(augment_methods or [])
     if methods:
         transforms.append(TimeSeriesAugment(
@@ -164,6 +174,10 @@ def build_transform(data_normalize="none", augment_methods=None,
             shift_ratio=shift_ratio,
             probability=augment_probability,
         ))
+    if input_domain == "fft_mag":
+        transforms.append(FFTMagnitude())
+    else:
+        transforms.append(ResampleLength(target_seq_len))
 
     if data_normalize == "sample_zscore":
         transforms.append(PerSampleNormalize())
@@ -319,13 +333,17 @@ def infer_num_classes_from_file(data_path):
     return int(labels.max()) + 1
 
 
-def compute_dataset_stats(data_paths, data_normalize="none", target_seq_len=0):
+def compute_dataset_stats(data_paths, data_normalize="none", target_seq_len=0,
+                          input_domain="time"):
     if data_normalize not in ["train_zscore", "train_minmax"]:
         return None
     if len(data_paths) == 0:
         raise ValueError("data_paths is empty")
 
-    base_transform = build_base_transform(target_seq_len)
+    base_transform = build_base_transform(
+        target_seq_len=target_seq_len,
+        input_domain=input_domain,
+    )
     sum_x = None
     sum_x2 = None
     min_x = None
@@ -629,10 +647,41 @@ def dataset_entries(dataset):
     }]
 
 
+def pad_frequency_collate(batch):
+    xs = [item[0] for item in batch]
+    ys = [item[1] for item in batch]
+    max_len = max(int(x.shape[-1]) for x in xs)
+    padded_xs = []
+    freq_masks = []
+
+    for x in xs:
+        valid_len = int(x.shape[-1])
+        if valid_len < max_len:
+            x = F.pad(x, (0, max_len - valid_len))
+        padded_xs.append(x)
+
+        mask = torch.zeros(max_len, dtype=torch.bool)
+        mask[:valid_len] = True
+        freq_masks.append(mask)
+
+    y0 = ys[0]
+    if torch.is_tensor(y0):
+        y = torch.stack(ys, dim=0)
+    else:
+        y = torch.as_tensor(ys)
+
+    return {
+        "x": torch.stack(padded_xs, dim=0),
+        "y": y,
+        "freq_mask": torch.stack(freq_masks, dim=0),
+    }
+
+
 def build_file_dataloader(data_path, batch_size=64, shuffle=False, num_workers=0,
                           drop_last=False, pin_memory=False, persistent_workers=False,
                           **dataset_kwargs):
     check_same_shape = dataset_kwargs.pop("check_same_shape", True)
+    collate_fn = dataset_kwargs.pop("collate_fn", None)
 
     if isinstance(data_path, (list, tuple)):
         dataset = MultiFileDataset(
@@ -651,4 +700,5 @@ def build_file_dataloader(data_path, batch_size=64, shuffle=False, num_workers=0
         drop_last=drop_last,
         pin_memory=pin_memory,
         persistent_workers=(persistent_workers and num_workers > 0),
+        collate_fn=collate_fn,
     )

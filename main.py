@@ -57,12 +57,43 @@ def build_parser():
 
     # Backbone model configuration.
     parser.add_argument(
+        "--model_arch",
+        choices=["unifault", "freq_moe"],
+        default="unifault",
+        help="Backbone architecture. unifault preserves the original time-domain path.",
+    )
+    parser.add_argument(
+        "--input_domain",
+        choices=["time", "fft_mag"],
+        default="time",
+        help="Input representation. freq_moe automatically uses fft_mag.",
+    )
+    parser.add_argument(
         "--model_size",
         choices=["tiny", "small", "base"],
         default="small",
     )
     parser.add_argument("--patch_size", type=int, default=64)
     parser.add_argument("--dropout", type=float, default=0.1)
+    parser.add_argument("--window_seconds", type=float, default=0.1)
+    parser.add_argument("--num_experts", type=int, default=4)
+    parser.add_argument("--expert_overlap_ratio", type=float, default=0.25)
+    parser.add_argument(
+        "--expert_encoder",
+        choices=["pool_mlp", "transformer"],
+        default="pool_mlp",
+        help="Per-band expert encoder. pool_mlp is the lightweight default.",
+    )
+    parser.add_argument(
+        "--expert_relation",
+        choices=["expert_attention", "global_attention", "graph_attention", "none"],
+        default="expert_attention",
+    )
+    parser.add_argument(
+        "--freq_pos_encoding",
+        choices=["none", "linear_sincos", "log_sincos"],
+        default="log_sincos",
+    )
 
     # Pretraining objective.
     parser.add_argument(

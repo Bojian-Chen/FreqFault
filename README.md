@@ -12,6 +12,19 @@
 - 每个 epoch 的 train / val / test 进度条
 - 每次实验保存 `args.yaml`
 
+默认模型路径仍是原 UniFault 风格时域 Transformer。显式传
+`--model_arch freq_moe` 时，会启用新增的 FFT 幅值谱频域 MoE：
+
+- 输入先转为 `abs(rfft(x))`，不再重采样到固定 1024 点
+- 不同采样率/窗口长度产生的不同频点数会在 batch 内 padding，并使用 `freq_mask`
+- 专家按真实 Hz 线性等宽划分，支持 `--expert_overlap_ratio` 重叠
+- 默认 expert 是轻量 `pool_mlp`：attention pooling + MLP，不是 Transformer
+- 专家关系可选：`expert_attention`、`global_attention`、`graph_attention`、`none`
+- 频率位置编码可选：`none`、`linear_sincos`、`log_sincos`
+
+第一版 `freq_moe` 支持监督微调和 `contrastive` 预训练；`mae` 预训练仍只支持
+默认 `unifault` 路径。
+
 其中 H5 和 parquet 都是懒加载读取；parquet 会按 row group 缓存当前块，而不是在初始化时整文件进内存。
 
 数据预处理约定：
@@ -62,6 +75,21 @@ python main.py \
   --finetune_data_dir data/Finetuning \
   --finetune_data_ids FEMTO \
   --pretrained_path log/<run>/pretrain/best_pretrain.pt
+```
+
+FFT 频域 MoE 微调：
+
+```bash
+python main.py \
+  --stage finetune \
+  --model_arch freq_moe \
+  --finetune_data_dir data/Finetuning \
+  --finetune_data_ids FEMTO \
+  --window_seconds 0.1 \
+  --num_experts 4 \
+  --expert_encoder pool_mlp \
+  --expert_relation expert_attention \
+  --freq_pos_encoding log_sincos
 ```
 
 ## 数据约定

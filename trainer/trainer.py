@@ -12,6 +12,7 @@ from utils.data_loader import build_file_dataloader
 from utils.data_loader import compute_dataset_stats
 from utils.data_loader import build_transform
 from utils.data_loader import dataset_entries
+from utils.data_loader import pad_frequency_collate
 from utils.data_loader import infer_num_classes_from_file
 from utils.data_loader import inspect_data_file
 from utils.precision import precision_summary
@@ -46,6 +47,21 @@ def apply_model_config(args):
     config = MODEL_CONFIGS[args.model_size]
     for key, value in config.items():
         setattr(args, key, value)
+
+
+def configure_model_arch(args):
+    if args.model_arch == "freq_moe":
+        args.input_domain = "fft_mag"
+        if args.pretrain_method == "mae":
+            raise ValueError("freq_moe does not support MAE pretraining in this first version")
+        if args.window_seconds <= 0:
+            raise ValueError("window_seconds must be > 0 for freq_moe")
+        if args.num_experts <= 0:
+            raise ValueError("num_experts must be > 0 for freq_moe")
+        if args.expert_overlap_ratio < 0:
+            raise ValueError("expert_overlap_ratio must be >= 0")
+    else:
+        args.input_domain = "time"
 
 
 def select_device(device_name):
@@ -218,6 +234,7 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
         split_paths_map.get("train", []),
         data_normalize=args.data_normalize,
         target_seq_len=args.target_seq_len,
+        input_domain=args.input_domain,
     )
 
     for split in SPLIT_NAMES:
@@ -245,7 +262,9 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
             augment_probability=args.augment_probability,
             target_seq_len=args.target_seq_len,
             dataset_stats=dataset_stats,
+            input_domain=args.input_domain,
         )
+        collate_fn = pad_frequency_collate if args.input_domain == "fft_mag" else None
         dataloaders[split] = build_file_dataloader(
             data_paths,
             batch_size=batch_size,
@@ -257,6 +276,7 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
             require_targets=require_targets,
             transform=transform,
             target_transform=target_transform,
+            collate_fn=collate_fn,
         )
 
     if len(dataloaders) == 0:
@@ -281,7 +301,7 @@ def infer_data_shape(args, train_loader, infer_labels=True):
     else:
         args.num_classes = 0
 
-    if args.seq_len % args.patch_size != 0:
+    if args.model_arch == "unifault" and args.seq_len % args.patch_size != 0:
         raise ValueError(
             "seq_len (%d) must be divisible by patch_size (%d)"
             % (args.seq_len, args.patch_size)
@@ -338,12 +358,19 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
     print("  Data ids: %s" % _format_data_ids(data_ids))
     print("  Splits: %s" % ", ".join(sorted(dataloaders.keys())))
     print(
-        "  Input: channels=%d seq_len=%d patch_size=%d num_classes=%s"
-        % (args.num_channels, args.seq_len, args.patch_size, num_classes_text)
+        "  Input: domain=%s channels=%d seq_len=%d patch_size=%d num_classes=%s"
+        % (
+            args.input_domain,
+            args.num_channels,
+            args.seq_len,
+            args.patch_size,
+            num_classes_text,
+        )
     )
     print(
-        "  Model: %s embed_dim=%d heads=%d depth=%d projection_dim=%d"
+        "  Model: arch=%s size=%s embed_dim=%d heads=%d depth=%d projection_dim=%d"
         % (
+            args.model_arch,
             args.model_size,
             args.embed_dim,
             args.heads,
@@ -351,6 +378,17 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
             args.projection_dim,
         )
     )
+    if args.model_arch == "freq_moe":
+        print(
+            "  Frequency MoE: experts=%d expert_encoder=%s relation=%s pos_encoding=%s overlap=%.2f"
+            % (
+                args.num_experts,
+                args.expert_encoder,
+                args.expert_relation,
+                args.freq_pos_encoding,
+                args.expert_overlap_ratio,
+            )
+        )
     print(
         "  Data transform: data_normalize=%s augment_methods=%s"
         % (
@@ -436,6 +474,7 @@ def save_run_args(args):
 def run(args):
     set_seed(args.seed)
     apply_model_config(args)
+    configure_model_arch(args)
     device = select_device(args.device)
 
     pretrain_loaders = None

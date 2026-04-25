@@ -1,10 +1,8 @@
-import copy
 import os
 
 import torch
 
-from model.mae import MaskedAutoencoderTimeSeries
-from model.model_unifault import Transformer_bkbone
+from model.factory import build_model
 from utils.checkpoint import save_checkpoint
 from utils.losses import NTXentLoss
 from utils.model_summary import print_model_summary
@@ -28,30 +26,29 @@ def _save_pretrain_result(path, args, best_loss, best_path):
 
 
 def _batch_to_x(batch, device):
+    freq_mask = None
     if isinstance(batch, (list, tuple)):
         x = batch[0]
     elif isinstance(batch, dict):
         x = batch["x"]
+        freq_mask = batch.get("freq_mask")
     else:
         x = batch
-    return x.float().to(device)
+    x = x.float().to(device)
+    if freq_mask is not None:
+        freq_mask = freq_mask.to(device)
+    return x, freq_mask
 
 
-def _build_model(args):
-    if args.pretrain_method == "mae":
-        return MaskedAutoencoderTimeSeries(args)
-
-    model_args = copy.copy(args)
-    model_args.num_classes = args.projection_dim
-    return Transformer_bkbone(model_args)
-
-
-def _compute_loss(args, model, criterion, x):
+def _compute_loss(args, model, criterion, x, freq_mask=None):
     if args.pretrain_method == "mae":
         loss, _, _ = model(x)
         return loss
 
-    z1, z2 = model.cl_pretrain(x)
+    if getattr(args, "model_arch", "unifault") == "freq_moe":
+        z1, z2 = model.cl_pretrain(x, freq_mask=freq_mask)
+    else:
+        z1, z2 = model.cl_pretrain(x)
     return criterion(z1, z2)
 
 
@@ -74,12 +71,12 @@ def _run_epoch(args, model, loader, device, epoch, total_epochs,
     description = "Pretrain %s %03d/%03d" % (phase, epoch, total_epochs)
 
     for _, batch, progress_bar in iter_batches(loader, limit, description):
-        x = _batch_to_x(batch, device)
+        x, freq_mask = _batch_to_x(batch, device)
 
         if is_train:
             optimizer.zero_grad(set_to_none=True)
             with autocast_context(args, device):
-                loss = _compute_loss(args, model, criterion, x)
+                loss = _compute_loss(args, model, criterion, x, freq_mask=freq_mask)
             optimizer_step(
                 loss,
                 optimizer,
@@ -92,7 +89,7 @@ def _run_epoch(args, model, loader, device, epoch, total_epochs,
         else:
             with torch.no_grad():
                 with autocast_context(args, device):
-                    loss = _compute_loss(args, model, criterion, x)
+                    loss = _compute_loss(args, model, criterion, x, freq_mask=freq_mask)
 
         total_loss += loss.detach().item()
         total_batches += 1
@@ -107,7 +104,18 @@ def train_pretraining(args, train_loader, val_loader, device):
     if args.pretrain_epochs <= 0:
         return {"best_path": ""}
 
-    model = _build_model(args).to(device)
+    if args.pretrain_method == "mae" and getattr(args, "model_arch", "unifault") == "freq_moe":
+        raise ValueError("freq_moe does not support MAE pretraining in this first version")
+
+    pretrain_num_classes = (
+        args.projection_dim
+        if args.pretrain_method == "contrastive" else args.num_classes
+    )
+    model = build_model(
+        args,
+        num_classes=pretrain_num_classes,
+        for_pretraining=True,
+    ).to(device)
     print_model_summary(
         model,
         name="pretraining-%s" % args.pretrain_method,
