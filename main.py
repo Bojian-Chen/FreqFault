@@ -19,7 +19,7 @@ def build_parser():
     parser.add_argument(
         "--stage",
         choices=["pretrain", "finetune", "all"],
-        default="all",
+        default="finetune",
     )
 
     # Data paths and dataset selection.
@@ -39,13 +39,14 @@ def build_parser():
         "--pretrain_data_ids",
         nargs="*",
         # default=['CWRU', 'FEMTO', 'XJTUSY', 'UO', 'PU', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'HITSM_SpectraQuest', 'HITSM_self_built', "M01", "M02", "M03"],
-        default=['CWRU', 'FEMTO', 'HITSM_self_built', 'HITSM_SpectraQuest', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'PU', 'TORINO_FD', 'UO', 'XJTUSY','mixed'],
+        # default=['CWRU', 'FEMTO', 'HITSM_self_built', 'HITSM_SpectraQuest', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'PU', 'TORINO_FD', 'UO', 'XJTUSY','mixed'],
+        default=['CWRU', 'FEMTO', 'HITSM_self_built', 'HITSM_SpectraQuest', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'PU', 'TORINO_FD', 'UO', 'XJTUSY'],
         help="Dataset folders under pretrain_data_dir. Empty means auto-detect all.",
     )
     parser.add_argument(
         "--finetune_data_ids",
         nargs="*",
-        default=['M02'],
+        default=['IMS_FD'],
         help="Dataset folders under finetune_data_dir. Empty means auto-detect all.",
     )
     parser.add_argument(
@@ -59,7 +60,7 @@ def build_parser():
     parser.add_argument(
         "--model_arch",
         choices=["unifault", "freq_moe"],
-        default="unifault",
+        default="freq_moe",
         help="Backbone architecture. unifault preserves the original time-domain path.",
     )
     parser.add_argument(
@@ -71,7 +72,7 @@ def build_parser():
     parser.add_argument(
         "--model_size",
         choices=["tiny", "small", "base"],
-        default="small",
+        default="tiny",
     )
     parser.add_argument("--patch_size", type=int, default=64)
     parser.add_argument("--dropout", type=float, default=0.1)
@@ -170,8 +171,11 @@ def build_parser():
     parser.add_argument("--augment_probability", type=float, default=0.5)
 
     # Checkpoint, output, and runtime settings.
-    parser.add_argument("--pretrained_path", type=str, default="")
-    parser.add_argument("--output_dir", type=str, default="log")
+    parser.add_argument("--pretrained_path", type=str, 
+                        default="log/FFT_MoE/all_tiny_pre_CWRU-FEMTO-HITSM_self_built-HITSM_SpectraQuest-IMS_FD-KAIST1-KAIST2-KAIST3-MFPT-PU-TORINO_FD-UO-XJTUSY_ft_PU_20260427_151307/pretrain/best_pretrain.pt"
+                        # default=""
+                        )
+    parser.add_argument("--output_dir", type=str, default="log/FFT_MoE")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", type=str, default="auto")
     parser.add_argument(
