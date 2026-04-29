@@ -19,20 +19,21 @@ def build_parser():
     parser.add_argument(
         "--stage",
         choices=["pretrain", "finetune", "all"],
-        default="finetune",
+        default="all",
     )
 
     # Data paths and dataset selection.
     parser.add_argument(
         "--pretrain_data_dir",
         type=str,
-        default="/data1/Unifault_release_v2/Unifault_release_v2/Unifault_release/dataset",
+        # default="/data1/Unifault_release_v2/Unifault_release_v2/Unifault_release/dataset",
+        default='data/Pretraining/',
         help="Directory containing pretraining dataset folders or direct split files.",
     )
     parser.add_argument(
         "--finetune_data_dir",
         type=str,
-        default="/data1/Unifault_release_v2/Unifault_release_v2/Unifault_release/dataset",
+        default="data/Finetuning",
         help="Directory containing fine-tuning dataset folders or direct split files.",
     )
     parser.add_argument(
@@ -40,13 +41,15 @@ def build_parser():
         nargs="*",
         # default=['CWRU', 'FEMTO', 'XJTUSY', 'UO', 'PU', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'HITSM_SpectraQuest', 'HITSM_self_built', "M01", "M02", "M03"],
         # default=['CWRU', 'FEMTO', 'HITSM_self_built', 'HITSM_SpectraQuest', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'PU', 'TORINO_FD', 'UO', 'XJTUSY','mixed'],
-        default=['CWRU', 'FEMTO', 'HITSM_self_built', 'HITSM_SpectraQuest', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'PU', 'TORINO_FD', 'UO', 'XJTUSY'],
+        # default=['CWRU', 'FEMTO', 'HITSM_self_built', 'HITSM_SpectraQuest', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'PU', 'TORINO_FD', 'UO', 'XJTUSY'],
+        # default=['CWRU_12k','CWRU_48K', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23', 'JNU','FEMTO','SEU','HUST24'],
+        default=['CWRU_12k','CWRU_48k', 'DIRG', 'XJTU','SEU', 'HUST24', 'FEMTO'],
         help="Dataset folders under pretrain_data_dir. Empty means auto-detect all.",
     )
     parser.add_argument(
         "--finetune_data_ids",
         nargs="*",
-        default=['IMS_FD'],
+        default=['PU'],
         help="Dataset folders under finetune_data_dir. Empty means auto-detect all.",
     )
     parser.add_argument(
@@ -59,15 +62,15 @@ def build_parser():
     # Backbone model configuration.
     parser.add_argument(
         "--model_arch",
-        choices=["unifault", "freq_moe"],
-        default="freq_moe",
+        choices=["unifault", "freq_moe", "timefreq_moe"],
+        default="timefreq_moe",
         help="Backbone architecture. unifault preserves the original time-domain path.",
     )
     parser.add_argument(
         "--input_domain",
-        choices=["time", "fft_mag"],
+        choices=["time", "fft_mag", "timefreq"],
         default="time",
-        help="Input representation. freq_moe automatically uses fft_mag.",
+        help="Input representation. freq_moe/timefreq_moe set this automatically.",
     )
     parser.add_argument(
         "--model_size",
@@ -95,6 +98,14 @@ def build_parser():
         choices=["none", "linear_sincos", "log_sincos"],
         default="log_sincos",
     )
+    parser.add_argument("--time_patch_seconds", type=float, default=0.005)
+    parser.add_argument(
+        "--time_token_conv_dim",
+        type=int,
+        default=0,
+        help="PhysicalTimeTokenizer conv width. Use 0 to match embed_dim.",
+    )
+    parser.add_argument("--timefreq_transformer_layers", type=int, default=1)
 
     # Pretraining objective.
     parser.add_argument(
@@ -172,16 +183,16 @@ def build_parser():
 
     # Checkpoint, output, and runtime settings.
     parser.add_argument("--pretrained_path", type=str, 
-                        default="log/FFT_MoE/all_tiny_pre_CWRU-FEMTO-HITSM_self_built-HITSM_SpectraQuest-IMS_FD-KAIST1-KAIST2-KAIST3-MFPT-PU-TORINO_FD-UO-XJTUSY_ft_PU_20260427_151307/pretrain/best_pretrain.pt"
-                        # default=""
+                        # default="log/all_small_pre_CWRU-FEMTO-HITSM_self_built-HITSM_SpectraQuest-KAIST1-KAIST2-KAIST3-MFPT-TORINO_FD-UO-XJTUSY-mixed_ft_IMS_FD_20260425_202423/finetune/best_finetune.pt"
+                        default=""
                         )
-    parser.add_argument("--output_dir", type=str, default="log/FFT_MoE")
+    parser.add_argument("--output_dir", type=str, default="log/TPFFT")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", type=str, default="auto")
     parser.add_argument(
         "--precision",
         choices=["fp32", "fp16", "bf16"],
-        default="fp16",
+        default="fp32",
     )
     # Debugging shortcuts. Use 0 to disable limits.
     parser.add_argument(

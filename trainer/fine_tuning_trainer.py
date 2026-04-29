@@ -37,6 +37,19 @@ def _save_finetune_result(path, best_val_f1, best_path, test_metrics):
 def _batch_to_xy(batch, device):
     freq_mask = None
     if isinstance(batch, dict):
+        if "time_x" in batch and "freq_x" in batch:
+            moved = {}
+            for key, value in batch.items():
+                if not torch.is_tensor(value):
+                    moved[key] = value
+                elif key in ["time_x", "freq_x"]:
+                    moved[key] = value.float().to(device)
+                else:
+                    moved[key] = value.to(device)
+            y = moved["y"]
+            if y.ndim > 1:
+                y = y.argmax(dim=1)
+            return moved, y.long(), None
         x = batch["x"]
         y = batch["y"]
         freq_mask = batch.get("freq_mask")
@@ -108,7 +121,9 @@ def _run_epoch(args, model, loader, device, phase, epoch=None,
         if is_train:
             optimizer.zero_grad(set_to_none=True)
             with autocast_context(args, device):
-                if getattr(args, "model_arch", "unifault") == "freq_moe":
+                if getattr(args, "model_arch", "unifault") == "timefreq_moe":
+                    logits = model.classify(x)
+                elif getattr(args, "model_arch", "unifault") == "freq_moe":
                     logits = model.classify(x, freq_mask=freq_mask)
                 else:
                     logits = model.classify(x)
@@ -125,7 +140,9 @@ def _run_epoch(args, model, loader, device, phase, epoch=None,
         else:
             with torch.no_grad():
                 with autocast_context(args, device):
-                    if getattr(args, "model_arch", "unifault") == "freq_moe":
+                    if getattr(args, "model_arch", "unifault") == "timefreq_moe":
+                        logits = model.classify(x)
+                    elif getattr(args, "model_arch", "unifault") == "freq_moe":
                         logits = model.classify(x, freq_mask=freq_mask)
                     else:
                         logits = model.classify(x)

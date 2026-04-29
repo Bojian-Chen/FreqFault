@@ -13,6 +13,7 @@ from utils.data_loader import compute_dataset_stats
 from utils.data_loader import build_transform
 from utils.data_loader import dataset_entries
 from utils.data_loader import pad_frequency_collate
+from utils.data_loader import pad_timefreq_collate
 from utils.data_loader import infer_num_classes_from_file
 from utils.data_loader import inspect_data_file
 from utils.precision import precision_summary
@@ -54,10 +55,17 @@ def configure_model_arch(args):
         args.input_domain = "fft_mag"
         if args.pretrain_method == "mae":
             raise ValueError("freq_moe does not support MAE pretraining in this first version")
+    elif args.model_arch == "timefreq_moe":
+        args.input_domain = "timefreq"
+        if args.pretrain_method == "mae":
+            raise ValueError("timefreq_moe does not support MAE pretraining")
+        if args.time_patch_seconds <= 0:
+            raise ValueError("time_patch_seconds must be > 0 for timefreq_moe")
+    if args.model_arch in ["freq_moe", "timefreq_moe"]:
         if args.window_seconds <= 0:
-            raise ValueError("window_seconds must be > 0 for freq_moe")
+            raise ValueError("window_seconds must be > 0 for %s" % args.model_arch)
         if args.num_experts <= 0:
-            raise ValueError("num_experts must be > 0 for freq_moe")
+            raise ValueError("num_experts must be > 0 for %s" % args.model_arch)
         if args.expert_overlap_ratio < 0:
             raise ValueError("expert_overlap_ratio must be >= 0")
     else:
@@ -264,7 +272,12 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
             dataset_stats=dataset_stats,
             input_domain=args.input_domain,
         )
-        collate_fn = pad_frequency_collate if args.input_domain == "fft_mag" else None
+        if args.input_domain == "fft_mag":
+            collate_fn = pad_frequency_collate
+        elif args.input_domain == "timefreq":
+            collate_fn = pad_timefreq_collate
+        else:
+            collate_fn = None
         dataloaders[split] = build_file_dataloader(
             data_paths,
             batch_size=batch_size,
@@ -294,8 +307,12 @@ def infer_num_classes(dataset):
 
 def infer_data_shape(args, train_loader, infer_labels=True):
     x, _ = train_loader.dataset[0]
-    args.num_channels = int(x.shape[0])
-    args.seq_len = int(x.shape[-1])
+    if isinstance(x, dict):
+        args.num_channels = int(x["time_x"].shape[0])
+        args.seq_len = int(x["time_x"].shape[-1])
+    else:
+        args.num_channels = int(x.shape[0])
+        args.seq_len = int(x.shape[-1])
     if infer_labels:
         args.num_classes = infer_num_classes(train_loader.dataset)
     else:
@@ -378,7 +395,7 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
             args.projection_dim,
         )
     )
-    if args.model_arch == "freq_moe":
+    if args.model_arch in ["freq_moe", "timefreq_moe"]:
         print(
             "  Frequency MoE: experts=%d expert_encoder=%s relation=%s pos_encoding=%s overlap=%.2f"
             % (
@@ -388,6 +405,11 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
                 args.freq_pos_encoding,
                 args.expert_overlap_ratio,
             )
+        )
+    if args.model_arch == "timefreq_moe":
+        print(
+            "  Time-frequency: time_patch_seconds=%.6f transformer_layers=%d"
+            % (args.time_patch_seconds, args.timefreq_transformer_layers)
         )
     print(
         "  Data transform: data_normalize=%s augment_methods=%s"
@@ -424,7 +446,14 @@ def print_dataset_summary(role, data_dir, dataloaders):
         dataset = dataloaders[split].dataset
         total_samples = 0
         sample_x, sample_y = dataset[0]
-        transformed_x_shape = tuple(sample_x.shape)
+        if isinstance(sample_x, dict):
+            transformed_x_shape = {
+                key: tuple(value.shape)
+                for key, value in sample_x.items()
+                if hasattr(value, "shape")
+            }
+        else:
+            transformed_x_shape = tuple(sample_x.shape)
         transformed_y_shape = tuple(sample_y.shape) if hasattr(sample_y, "shape") else ()
 
         print("  %s:" % split)

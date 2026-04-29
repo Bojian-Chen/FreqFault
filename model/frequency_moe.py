@@ -229,7 +229,7 @@ class FrequencyMoEBackbone(nn.Module):
         ids = torch.arange(self.num_experts, device=device)
         return (ids.unsqueeze(0) - ids.unsqueeze(1)).abs() > 1
 
-    def forward(self, x, freq_mask=None):
+    def encode_tokens(self, x, freq_mask=None):
         tokens, patch_mask = self._patchify(x, freq_mask)
         freqs = self._patch_frequencies(
             tokens.size(1),
@@ -274,6 +274,10 @@ class FrequencyMoEBackbone(nn.Module):
             )
             expert_tokens = expert_tokens.masked_fill(~expert_valid.unsqueeze(-1), 0.0)
 
+        return expert_tokens, expert_valid
+
+    def forward(self, x, freq_mask=None):
+        expert_tokens, expert_valid = self.encode_tokens(x, freq_mask=freq_mask)
         weights = expert_valid.to(dtype=expert_tokens.dtype).unsqueeze(-1)
         features = (expert_tokens * weights).sum(dim=1) / weights.sum(dim=1).clamp_min(1.0)
         return features.unsqueeze(1)

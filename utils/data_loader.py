@@ -58,6 +58,27 @@ class FFTMagnitude:
         return torch.fft.rfft(x.float(), dim=-1).abs().contiguous()
 
 
+class TimeFrequencyPair:
+    def __init__(self, time_normalize=None, freq_normalize=None):
+        self.time_normalize = time_normalize
+        self.freq_normalize = freq_normalize
+        self.fft = FFTMagnitude()
+
+    def __call__(self, x):
+        time_x = x
+        if self.time_normalize is not None:
+            time_x = self.time_normalize(time_x)
+
+        freq_x = self.fft(x)
+        if self.freq_normalize is not None:
+            freq_x = self.freq_normalize(freq_x)
+
+        return {
+            "time_x": time_x.contiguous(),
+            "freq_x": freq_x.contiguous(),
+        }
+
+
 class TimeSeriesAugment:
     def __init__(self, methods=None, jitter_std=0.01, scale_std=0.1,
                  shift_ratio=0.05, probability=0.5):
@@ -155,9 +176,23 @@ def build_base_transform(target_seq_len=0, input_domain="time"):
     transforms = [ToChannelFirst()]
     if input_domain == "fft_mag":
         transforms.append(FFTMagnitude())
+    elif input_domain == "timefreq":
+        transforms.append(TimeFrequencyPair())
     else:
         transforms.append(ResampleLength(target_seq_len))
     return ComposeTransforms(transforms)
+
+
+def _build_normalizer(data_normalize, dataset_stats=None):
+    if data_normalize == "sample_zscore":
+        return PerSampleNormalize()
+    if data_normalize == "sample_minmax":
+        return PerSampleMinMaxNormalize()
+    if data_normalize in ["train_zscore", "train_minmax"]:
+        if dataset_stats is None:
+            raise ValueError("dataset_stats is required for %s" % data_normalize)
+        return DatasetStatsNormalize(data_normalize, dataset_stats)
+    return None
 
 
 def build_transform(data_normalize="none", augment_methods=None,
@@ -174,19 +209,23 @@ def build_transform(data_normalize="none", augment_methods=None,
             shift_ratio=shift_ratio,
             probability=augment_probability,
         ))
+    if input_domain == "timefreq":
+        time_stats = dataset_stats.get("time") if isinstance(dataset_stats, dict) else None
+        freq_stats = dataset_stats.get("freq") if isinstance(dataset_stats, dict) else None
+        transforms.append(TimeFrequencyPair(
+            time_normalize=_build_normalizer(data_normalize, time_stats),
+            freq_normalize=_build_normalizer(data_normalize, freq_stats),
+        ))
+        return ComposeTransforms(transforms)
+
     if input_domain == "fft_mag":
         transforms.append(FFTMagnitude())
     else:
         transforms.append(ResampleLength(target_seq_len))
 
-    if data_normalize == "sample_zscore":
-        transforms.append(PerSampleNormalize())
-    elif data_normalize == "sample_minmax":
-        transforms.append(PerSampleMinMaxNormalize())
-    elif data_normalize in ["train_zscore", "train_minmax"]:
-        if dataset_stats is None:
-            raise ValueError("dataset_stats is required for %s" % data_normalize)
-        transforms.append(DatasetStatsNormalize(data_normalize, dataset_stats))
+    normalizer = _build_normalizer(data_normalize, dataset_stats)
+    if normalizer is not None:
+        transforms.append(normalizer)
 
     return ComposeTransforms(transforms)
 
@@ -333,17 +372,7 @@ def infer_num_classes_from_file(data_path):
     return int(labels.max()) + 1
 
 
-def compute_dataset_stats(data_paths, data_normalize="none", target_seq_len=0,
-                          input_domain="time"):
-    if data_normalize not in ["train_zscore", "train_minmax"]:
-        return None
-    if len(data_paths) == 0:
-        raise ValueError("data_paths is empty")
-
-    base_transform = build_base_transform(
-        target_seq_len=target_seq_len,
-        input_domain=input_domain,
-    )
+def _compute_stats_for_transform(data_paths, data_normalize, transform):
     sum_x = None
     sum_x2 = None
     min_x = None
@@ -353,7 +382,7 @@ def compute_dataset_stats(data_paths, data_normalize="none", target_seq_len=0,
     for data_path in data_paths:
         dataset = build_dataset(
             data_path,
-            transform=base_transform,
+            transform=transform,
             target_transform=None,
             as_tensor=True,
             return_index=False,
@@ -396,6 +425,34 @@ def compute_dataset_stats(data_paths, data_normalize="none", target_seq_len=0,
     if min_x is None or max_x is None:
         raise ValueError("Could not compute train-set min-max statistics")
     return {"min": min_x, "max": max_x}
+
+
+def compute_dataset_stats(data_paths, data_normalize="none", target_seq_len=0,
+                          input_domain="time"):
+    if data_normalize not in ["train_zscore", "train_minmax"]:
+        return None
+    if len(data_paths) == 0:
+        raise ValueError("data_paths is empty")
+
+    if input_domain == "timefreq":
+        return {
+            "time": _compute_stats_for_transform(
+                data_paths,
+                data_normalize,
+                ToChannelFirst(),
+            ),
+            "freq": _compute_stats_for_transform(
+                data_paths,
+                data_normalize,
+                ComposeTransforms([ToChannelFirst(), FFTMagnitude()]),
+            ),
+        }
+
+    base_transform = build_base_transform(
+        target_seq_len=target_seq_len,
+        input_domain=input_domain,
+    )
+    return _compute_stats_for_transform(data_paths, data_normalize, base_transform)
 
 
 class H5Dataset(Dataset):
@@ -674,6 +731,54 @@ def pad_frequency_collate(batch):
         "x": torch.stack(padded_xs, dim=0),
         "y": y,
         "freq_mask": torch.stack(freq_masks, dim=0),
+    }
+
+
+def pad_timefreq_collate(batch):
+    xs = [item[0] for item in batch]
+    ys = [item[1] for item in batch]
+
+    max_time_len = max(int(x["time_x"].shape[-1]) for x in xs)
+    max_freq_len = max(int(x["freq_x"].shape[-1]) for x in xs)
+    padded_time_xs = []
+    padded_freq_xs = []
+    time_masks = []
+    freq_masks = []
+
+    for x in xs:
+        time_x = x["time_x"]
+        freq_x = x["freq_x"]
+
+        valid_time_len = int(time_x.shape[-1])
+        if valid_time_len < max_time_len:
+            time_x = F.pad(time_x, (0, max_time_len - valid_time_len))
+        padded_time_xs.append(time_x)
+
+        time_mask = torch.zeros(max_time_len, dtype=torch.bool)
+        time_mask[:valid_time_len] = True
+        time_masks.append(time_mask)
+
+        valid_freq_len = int(freq_x.shape[-1])
+        if valid_freq_len < max_freq_len:
+            freq_x = F.pad(freq_x, (0, max_freq_len - valid_freq_len))
+        padded_freq_xs.append(freq_x)
+
+        freq_mask = torch.zeros(max_freq_len, dtype=torch.bool)
+        freq_mask[:valid_freq_len] = True
+        freq_masks.append(freq_mask)
+
+    y0 = ys[0]
+    if torch.is_tensor(y0):
+        y = torch.stack(ys, dim=0)
+    else:
+        y = torch.as_tensor(ys)
+
+    return {
+        "time_x": torch.stack(padded_time_xs, dim=0),
+        "time_mask": torch.stack(time_masks, dim=0),
+        "freq_x": torch.stack(padded_freq_xs, dim=0),
+        "freq_mask": torch.stack(freq_masks, dim=0),
+        "y": y,
     }
 
 

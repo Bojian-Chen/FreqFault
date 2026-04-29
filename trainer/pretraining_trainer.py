@@ -30,6 +30,16 @@ def _batch_to_x(batch, device):
     if isinstance(batch, (list, tuple)):
         x = batch[0]
     elif isinstance(batch, dict):
+        if "time_x" in batch and "freq_x" in batch:
+            moved = {}
+            for key, value in batch.items():
+                if not torch.is_tensor(value):
+                    moved[key] = value
+                elif key in ["time_x", "freq_x"]:
+                    moved[key] = value.float().to(device)
+                else:
+                    moved[key] = value.to(device)
+            return moved, None
         x = batch["x"]
         freq_mask = batch.get("freq_mask")
     else:
@@ -45,7 +55,9 @@ def _compute_loss(args, model, criterion, x, freq_mask=None):
         loss, _, _ = model(x)
         return loss
 
-    if getattr(args, "model_arch", "unifault") == "freq_moe":
+    if getattr(args, "model_arch", "unifault") == "timefreq_moe":
+        z1, z2 = model.cl_pretrain(x)
+    elif getattr(args, "model_arch", "unifault") == "freq_moe":
         z1, z2 = model.cl_pretrain(x, freq_mask=freq_mask)
     else:
         z1, z2 = model.cl_pretrain(x)
@@ -104,8 +116,11 @@ def train_pretraining(args, train_loader, val_loader, device):
     if args.pretrain_epochs <= 0:
         return {"best_path": ""}
 
-    if args.pretrain_method == "mae" and getattr(args, "model_arch", "unifault") == "freq_moe":
-        raise ValueError("freq_moe does not support MAE pretraining in this first version")
+    if (
+        args.pretrain_method == "mae" and
+        getattr(args, "model_arch", "unifault") in ["freq_moe", "timefreq_moe"]
+    ):
+        raise ValueError("%s does not support MAE pretraining" % args.model_arch)
 
     pretrain_num_classes = (
         args.projection_dim
