@@ -24,6 +24,10 @@ class PhysicalTimeTokenizer(nn.Module):
         if self.time_patch_seconds <= 0:
             raise ValueError("time_patch_seconds must be > 0")
 
+        self.num_time_tokens = max(
+            1,
+            int(math.ceil(self.window_seconds / self.time_patch_seconds - 1e-9)),
+        )
         self.encoder = nn.Sequential(
             nn.Conv1d(self.num_channels, conv_dim, kernel_size=5, padding=2),
             nn.GELU(),
@@ -35,16 +39,21 @@ class PhysicalTimeTokenizer(nn.Module):
         self.pos_drop = nn.Dropout(p=float(args.dropout))
 
     def _window_plan(self, valid_lengths):
-        ratio = self.time_patch_seconds / self.window_seconds
         plans = []
-        max_windows = 0
         for valid_len in valid_lengths:
             valid_len = max(1, int(valid_len))
-            window_len = max(1, int(round(valid_len * ratio)))
-            num_windows = max(1, int(math.ceil(float(valid_len) / float(window_len))))
-            plans.append((valid_len, window_len, num_windows))
-            max_windows = max(max_windows, num_windows)
-        return plans, max_windows
+            if valid_len < self.num_time_tokens:
+                raise ValueError(
+                    "valid time length (%d) is shorter than num_time_tokens (%d)"
+                    % (valid_len, self.num_time_tokens)
+                )
+            windows = []
+            for window_id in range(self.num_time_tokens):
+                start = (window_id * valid_len) // self.num_time_tokens
+                end = ((window_id + 1) * valid_len) // self.num_time_tokens
+                windows.append((start, end))
+            plans.append(windows)
+        return plans
 
     def forward(self, x, time_mask=None):
         if x.ndim != 3:
@@ -67,19 +76,15 @@ class PhysicalTimeTokenizer(nn.Module):
             time_mask = time_mask.to(device=x.device, dtype=torch.bool)
 
         valid_lengths = time_mask.sum(dim=1).detach().cpu().tolist()
-        plans, max_windows = self._window_plan(valid_lengths)
+        plans = self._window_plan(valid_lengths)
 
         segments = []
         segment_masks = []
         batch_ids = []
         window_ids = []
         max_segment_len = 1
-        for batch_id, (valid_len, window_len, num_windows) in enumerate(plans):
-            for window_id in range(num_windows):
-                start = window_id * window_len
-                end = min(start + window_len, valid_len)
-                if start >= end:
-                    continue
+        for batch_id, windows in enumerate(plans):
+            for window_id, (start, end) in enumerate(windows):
                 segment = x[batch_id, :, start:end]
                 segment_mask = time_mask[batch_id, start:end]
                 segments.append(segment)
@@ -88,10 +93,10 @@ class PhysicalTimeTokenizer(nn.Module):
                 window_ids.append(window_id)
                 max_segment_len = max(max_segment_len, int(segment.shape[-1]))
 
-        tokens = x.new_zeros(batch_size, max_windows, self.embed_dim)
-        token_mask = torch.zeros(
+        tokens = x.new_zeros(batch_size, self.num_time_tokens, self.embed_dim)
+        token_mask = torch.ones(
             batch_size,
-            max_windows,
+            self.num_time_tokens,
             device=x.device,
             dtype=torch.bool,
         )
@@ -118,12 +123,14 @@ class PhysicalTimeTokenizer(nn.Module):
         batch_ids = torch.as_tensor(batch_ids, device=x.device, dtype=torch.long)
         window_ids = torch.as_tensor(window_ids, device=x.device, dtype=torch.long)
         tokens[batch_ids, window_ids] = token_values
-        token_mask[batch_ids, window_ids] = True
 
-        positions = torch.arange(max_windows, device=x.device, dtype=tokens.dtype)
+        positions = torch.arange(
+            self.num_time_tokens,
+            device=x.device,
+            dtype=tokens.dtype,
+        )
         tokens = tokens + _sincos_from_values(positions, self.embed_dim).unsqueeze(0)
         tokens = self.pos_drop(tokens)
-        tokens = tokens.masked_fill(~token_mask.unsqueeze(-1), 0.0)
         return tokens, token_mask
 
 

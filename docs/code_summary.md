@@ -207,11 +207,11 @@ time_mask: [B, L]
 核心逻辑：
 
 ```text
-1. 用 valid_len / window_seconds 推断 fs_i
-2. 用 time_patch_seconds 定义固定物理时间窗
-3. 每个样本按物理时间窗切分
+1. 用 window_seconds / time_patch_seconds 固定 time token 数
+2. 每个样本按真实 valid_len 等比例切成相同数量的时间窗
+3. 每个窗口对应一个 time token
 4. 每个窗口内部用 Conv1d + masked pooling 编码
-5. 输出 time tokens
+5. 输出 time tokens；time_token_mask 在时域分支为全 True
 ```
 
 输出：
@@ -370,30 +370,23 @@ time_x:    [B, C, L]
 time_mask: [B, L]
 ```
 
-它先根据每个样本真实长度 `valid_len = time_mask.sum()`，按固定物理时间比例估计每个 time token 覆盖多少采样点：
+它先根据 `window_seconds / time_patch_seconds` 固定每个样本的 time token 数，再用每个样本的真实长度 `valid_len = time_mask.sum()` 等比例切窗。这样同一 batch 内所有时域样本在 token 层面长度一致，不再需要时域 token padding mask：
 
 ```python
-def _window_plan(self, valid_lengths):
-    ratio = self.time_patch_seconds / self.window_seconds
-    plans = []
-    max_windows = 0
-    for valid_len in valid_lengths:
-        valid_len = max(1, int(valid_len))
-        window_len = max(1, int(round(valid_len * ratio)))
-        num_windows = max(1, int(math.ceil(float(valid_len) / float(window_len))))
-        plans.append((valid_len, window_len, num_windows))
-        max_windows = max(max_windows, num_windows)
-    return plans, max_windows
+self.num_time_tokens = ceil(window_seconds / time_patch_seconds)
+
+for window_id in range(self.num_time_tokens):
+    start = (window_id * valid_len) // self.num_time_tokens
+    end = ((window_id + 1) * valid_len) // self.num_time_tokens
 ```
 
 关键含义：
 
 ```text
-window_seconds      = 原始样本对应的物理时间长度
-time_patch_seconds  = 一个时域 token 覆盖的物理时间长度
-ratio               = time_patch_seconds / window_seconds
-window_len          = valid_len * ratio
-num_windows         ~= window_seconds / time_patch_seconds
+window_seconds       = 原始样本对应的物理时间长度
+time_patch_seconds   = 一个时域 token 覆盖的目标物理时间长度
+num_time_tokens      = ceil(window_seconds / time_patch_seconds)
+每个 token 的采样点数 = valid_len / num_time_tokens 附近
 ```
 
 例如：
@@ -401,7 +394,7 @@ num_windows         ~= window_seconds / time_patch_seconds
 ```text
 window_seconds = 0.1
 time_patch_seconds = 0.005
-num_windows ~= 20
+num_time_tokens = 20
 ```
 
 如果两个样本采样率不同，它们的 `valid_len` 可能不同，但每个 token 对应的物理时长仍然接近 `0.005s`。也就是说，时域分支对齐的是物理时间，而不是固定采样点数。
@@ -409,10 +402,8 @@ num_windows ~= 20
 随后 tokenizer 对每个样本逐窗切片：
 
 ```python
-for batch_id, (valid_len, window_len, num_windows) in enumerate(plans):
-    for window_id in range(num_windows):
-        start = window_id * window_len
-        end = min(start + window_len, valid_len)
+for batch_id, windows in enumerate(plans):
+    for window_id, (start, end) in enumerate(windows):
         segment = x[batch_id, :, start:end]
         segment_mask = time_mask[batch_id, start:end]
         segments.append(segment)
@@ -458,11 +449,9 @@ token_values = self.proj(pooled)
 
 ```python
 tokens[batch_ids, window_ids] = token_values
-token_mask[batch_ids, window_ids] = True
 
-positions = torch.arange(max_windows, device=x.device, dtype=tokens.dtype)
+positions = torch.arange(self.num_time_tokens, device=x.device, dtype=tokens.dtype)
 tokens = tokens + _sincos_from_values(positions, self.embed_dim).unsqueeze(0)
-tokens = tokens.masked_fill(~token_mask.unsqueeze(-1), 0.0)
 ```
 
 时域分支输出：
@@ -471,7 +460,8 @@ tokens = tokens.masked_fill(~token_mask.unsqueeze(-1), 0.0)
 time_tokens:     [B, T, D]
 time_token_mask: [B, T]
 
-T = batch 内最大 time token 数
+T = 固定 num_time_tokens，等于 ceil(window_seconds / time_patch_seconds)
+time_token_mask 在时域分支为全 True
 D = embed_dim
 ```
 
