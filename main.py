@@ -22,7 +22,7 @@ def build_parser():
     parser.add_argument(
         "--stage",
         choices=["pretrain", "finetune", "all"],
-        default="finetune",
+        default="all",
     )
 
     # Data paths and dataset selection.
@@ -47,6 +47,7 @@ def build_parser():
         # default=['CWRU', 'FEMTO', 'HITSM_self_built', 'HITSM_SpectraQuest', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'PU', 'TORINO_FD', 'UO', 'XJTUSY'],
         # default=['CWRU_12k','CWRU_48K', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23', 'JNU','FEMTO','SEU','HUST24'],
         default=['CWRU_12k','CWRU_48k', 'DIRG', 'XJTU','SEU', 'HUST24', 'FEMTO'],
+        # default  = ['CWRU_12k','CWRU_48K', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23','FEMTO','HUST24'],
         help="Dataset folders under pretrain_data_dir. Empty means auto-detect all.",
     )
     parser.add_argument(
@@ -66,7 +67,7 @@ def build_parser():
     parser.add_argument(
         "--model_arch",
         choices=["unifault", "time_only", "freq_only", "timefreq"],
-        default="freq_only",
+        default="timefreq",
         help="Backbone architecture. unifault preserves the original time-domain path.",
     )
     parser.add_argument(
@@ -111,6 +112,15 @@ def build_parser():
     # Optimization and dataloader settings.
     parser.add_argument("--pretrain_batch_size", type=int, default=256)
     parser.add_argument("--finetune_batch_size", type=int, default=64)
+    parser.add_argument(
+        "--eval_batch_size",
+        type=int,
+        default=0,
+        help=(
+            "Batch size for fine-tuning val/test. Use 0 to reuse "
+            "finetune_batch_size."
+        ),
+    )
     parser.add_argument("--pretrain_epochs", type=int, default=5)
     parser.add_argument("--finetune_epochs", type=int, default=200)
     parser.add_argument("--lr", type=float, default=1e-3)

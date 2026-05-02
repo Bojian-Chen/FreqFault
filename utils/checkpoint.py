@@ -35,7 +35,12 @@ def save_checkpoint(path, model, optimizer=None, scheduler=None, epoch=0, metric
 
 
 def load_checkpoint(path, map_location="cpu"):
-    return torch.load(path, map_location=map_location, weights_only=False)
+    try:
+        return torch.load(path, map_location=map_location, weights_only=False)
+    except TypeError as error:
+        if "weights_only" not in str(error):
+            raise
+        return torch.load(path, map_location=map_location)
 
 
 def _get_state_dict(checkpoint):

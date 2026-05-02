@@ -230,8 +230,14 @@ def _uses_parquet(data_paths):
     return any(path.lower().endswith(".parquet") for path in data_paths)
 
 
-def _stage_batch_size(args, require_targets):
-    global_batch_size = args.finetune_batch_size if require_targets else args.pretrain_batch_size
+def _stage_batch_size(args, require_targets, split="train"):
+    if require_targets:
+        if split in ["val", "test"] and int(getattr(args, "eval_batch_size", 0)) > 0:
+            global_batch_size = args.eval_batch_size
+        else:
+            global_batch_size = args.finetune_batch_size
+    else:
+        global_batch_size = args.pretrain_batch_size
     if getattr(args, "distributed", False):
         return per_rank_batch_size(global_batch_size)
     return global_batch_size
@@ -242,7 +248,6 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
     dataloaders = {}
     target_transform = None if require_targets else DummyTarget()
     split_paths_map = {}
-    batch_size = _stage_batch_size(args, require_targets)
 
     for split in SPLIT_NAMES:
         split_paths_map[split] = _find_split_paths(
@@ -304,7 +309,7 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
             collate_fn = None
         dataloaders[split] = build_file_dataloader(
             data_paths,
-            batch_size=batch_size,
+            batch_size=_stage_batch_size(args, require_targets, split=split),
             shuffle=(split == "train"),
             num_workers=num_workers,
             pin_memory=(device.type == "cuda"),
@@ -424,7 +429,7 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
     if getattr(args, "distributed", False):
         print("  Distributed: world_size=%d local_batch_size=%d" % (
             get_world_size(),
-            _stage_batch_size(args, role == "Fine-tuning"),
+            _stage_batch_size(args, role == "Fine-tuning", split="train"),
         ))
     print("  Precision: %s" % precision_summary(args, device))
     print("  Data dir: %s" % data_dir)
@@ -471,11 +476,12 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
         )
     )
     print(
-        "  Batch size: pretrain=%d finetune=%d current=%d"
+        "  Batch size: pretrain=%d finetune=%d eval=%d current_train=%d"
         % (
             args.pretrain_batch_size,
             args.finetune_batch_size,
-            _stage_batch_size(args, role == "Fine-tuning"),
+            args.eval_batch_size if args.eval_batch_size > 0 else args.finetune_batch_size,
+            _stage_batch_size(args, role == "Fine-tuning", split="train"),
         )
     )
     print(

@@ -45,7 +45,8 @@ python main.py \
   --model_arch time_only \
   --devices 0,1 \
   --pretrain_batch_size 512 \
-  --finetune_batch_size 128
+  --finetune_batch_size 128 \
+  --eval_batch_size 512
 ```
 
 单卡指定 GPU 1：

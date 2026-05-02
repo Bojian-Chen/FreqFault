@@ -21,6 +21,7 @@ def run_core_lines(args):
         "precision: %s" % args.precision,
         "pretrain_batch_size: %d" % args.pretrain_batch_size,
         "finetune_batch_size: %d" % args.finetune_batch_size,
+        "eval_batch_size: %d" % int(getattr(args, "eval_batch_size", 0)),
         "projection_dim: %d" % args.projection_dim,
         "window_seconds: %.8g" % args.window_seconds,
     ]
