@@ -35,7 +35,7 @@ def save_checkpoint(path, model, optimizer=None, scheduler=None, epoch=0, metric
 
 
 def load_checkpoint(path, map_location="cpu"):
-    return torch.load(path, map_location=map_location)
+    return torch.load(path, map_location=map_location, weights_only=False)
 
 
 def _get_state_dict(checkpoint):

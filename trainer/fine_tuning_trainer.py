@@ -122,6 +122,18 @@ def _effective_steps(loader, limit):
     return len(loader)
 
 
+def _freeze_pretraining_projectors(model):
+    frozen = 0
+    for module_name in ["time_projector", "freq_projector"]:
+        module = getattr(model, module_name, None)
+        if module is None:
+            continue
+        for parameter in module.parameters():
+            parameter.requires_grad = False
+            frozen += parameter.numel()
+    return frozen
+
+
 def _run_epoch(args, model, loader, device, phase, epoch=None,
                total_epochs=None, optimizer=None, scaler=None,
                scheduler=None, trainable_parameters=None,
@@ -248,6 +260,12 @@ def train_finetuning(args, train_loader, val_loader, test_loader, device,
 
     if pretrained_path:
         load_matching_weights(model, pretrained_path, map_location=device)
+    frozen_projector_params = _freeze_pretraining_projectors(model)
+    if frozen_projector_params > 0 and is_main_process():
+        print(
+            "Frozen %d pretraining projector parameters for fine-tuning."
+            % frozen_projector_params
+        )
     if is_distributed():
         model = wrap_model(_FinetuneDDPAdapter(model), device)
 
