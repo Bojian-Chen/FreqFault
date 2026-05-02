@@ -35,6 +35,17 @@ python main.py \
 --model_arch freq_only
 ```
 
+多卡训练使用 `torchrun` 启动，`--pretrain_batch_size` 和
+`--finetune_batch_size` 按全局 batch size 理解，代码会自动拆到每张卡：
+
+```bash
+torchrun --nproc_per_node=4 main.py \
+  --stage all \
+  --model_arch time_only \
+  --pretrain_batch_size 512 \
+  --finetune_batch_size 128
+```
+
 ## 关键参数
 
 ```text

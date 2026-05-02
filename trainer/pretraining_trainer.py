@@ -1,9 +1,18 @@
 import os
 
 import torch
+import torch.distributed.nn.functional as dist_nn
+import torch.nn as nn
 
 from model.factory import build_model
 from utils.checkpoint import save_checkpoint
+from utils.distributed import barrier
+from utils.distributed import base_model
+from utils.distributed import is_distributed
+from utils.distributed import is_main_process
+from utils.distributed import reduce_sum_tensor
+from utils.distributed import set_sampler_epoch
+from utils.distributed import wrap_model
 from utils.losses import NTXentLoss
 from utils.model_summary import print_model_summary
 from utils.precision import autocast_context
@@ -12,6 +21,18 @@ from utils.precision import optimizer_step
 from utils.progress import iter_batches
 from utils.run_logging import run_core_lines
 from utils.scheduler import build_scheduler
+
+
+class _PretrainDDPAdapter(nn.Module):
+    def __init__(self, model, pretrain_method):
+        super().__init__()
+        self.model = model
+        self.pretrain_method = pretrain_method
+
+    def forward(self, x):
+        if self.pretrain_method == "mae":
+            return self.model(x)
+        return self.model.cl_pretrain(x)
 
 
 def _save_pretrain_result(path, args, best_loss, best_path):
@@ -53,10 +74,19 @@ def _batch_to_x(batch, device):
 
 def _compute_loss(args, model, criterion, x, freq_mask=None):
     if args.pretrain_method == "mae":
-        loss, _, _ = model(x)
+        if is_distributed():
+            loss, _, _ = model(x)
+        else:
+            loss, _, _ = model(x)
         return loss
 
-    z1, z2 = model.cl_pretrain(x)
+    if is_distributed():
+        z1, z2 = model(x)
+    else:
+        z1, z2 = model.cl_pretrain(x)
+    if is_distributed():
+        z1 = torch.cat(dist_nn.all_gather(z1), dim=0)
+        z2 = torch.cat(dist_nn.all_gather(z2), dim=0)
     return criterion(z1, z2)
 
 
@@ -78,7 +108,15 @@ def _run_epoch(args, model, loader, device, epoch, total_epochs,
     phase = "train" if is_train else "val"
     description = "Pretrain %s %03d/%03d" % (phase, epoch, total_epochs)
 
-    for _, batch, progress_bar in iter_batches(loader, limit, description):
+    if is_train:
+        set_sampler_epoch(loader, epoch)
+
+    for _, batch, progress_bar in iter_batches(
+        loader,
+        limit,
+        description,
+        enabled=is_main_process(),
+    ):
         x, freq_mask = _batch_to_x(batch, device)
 
         if is_train:
@@ -102,6 +140,15 @@ def _run_epoch(args, model, loader, device, epoch, total_epochs,
         total_loss += loss.detach().item()
         total_batches += 1
         progress_bar.set_postfix(loss="%.4f" % (total_loss / total_batches))
+
+    totals = torch.tensor(
+        [total_loss, float(total_batches)],
+        device=device,
+        dtype=torch.float64,
+    )
+    reduce_sum_tensor(totals)
+    total_loss = float(totals[0].item())
+    total_batches = int(totals[1].item())
 
     if total_batches == 0:
         raise RuntimeError("No batches were processed during pretraining")
@@ -130,11 +177,14 @@ def train_pretraining(args, train_loader, val_loader, device):
         num_classes=pretrain_num_classes,
         for_pretraining=True,
     ).to(device)
-    print_model_summary(
-        model,
-        name="pretraining-%s" % args.pretrain_method,
-        save_path=os.path.join(args.pretrain_dir, "model_summary.txt"),
-    )
+    if is_main_process():
+        print_model_summary(
+            model,
+            name="pretraining-%s" % args.pretrain_method,
+            save_path=os.path.join(args.pretrain_dir, "model_summary.txt"),
+        )
+    if is_distributed():
+        model = wrap_model(_PretrainDDPAdapter(model, args.pretrain_method), device)
 
     optimizer = torch.optim.AdamW(
         model.parameters(),
@@ -177,16 +227,17 @@ def train_pretraining(args, train_loader, val_loader, device):
         else:
             val_loss = train_loss
 
-        print(
-            "Pretrain epoch %03d/%03d | train_loss %.6f | val_loss %.6f"
-            % (epoch, args.pretrain_epochs, train_loss, val_loss)
-        )
+        if is_main_process():
+            print(
+                "Pretrain epoch %03d/%03d | train_loss %.6f | val_loss %.6f"
+                % (epoch, args.pretrain_epochs, train_loss, val_loss)
+            )
 
-        if val_loss < best_loss:
+        if is_main_process() and val_loss < best_loss:
             best_loss = val_loss
             save_checkpoint(
                 best_path,
-                model,
+                base_model(model),
                 optimizer=optimizer,
                 scheduler=scheduler,
                 epoch=epoch,
@@ -194,11 +245,14 @@ def train_pretraining(args, train_loader, val_loader, device):
                 args=args,
                 extra={"pretrain_method": args.pretrain_method},
             )
+        barrier()
 
-    _save_pretrain_result(
-        os.path.join(args.pretrain_dir, "final_result.txt"),
-        args,
-        best_loss,
-        best_path,
-    )
+    if is_main_process():
+        _save_pretrain_result(
+            os.path.join(args.pretrain_dir, "final_result.txt"),
+            args,
+            best_loss,
+            best_path,
+        )
+    barrier()
     return {"best_path": best_path}

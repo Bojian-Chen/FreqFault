@@ -6,6 +6,7 @@ import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
 from torch.utils.data import Dataset
+from torch.utils.data.distributed import DistributedSampler
 
 try:
     import pyarrow.parquet as pq
@@ -843,6 +844,7 @@ def build_file_dataloader(data_path, batch_size=64, shuffle=False, num_workers=0
                           **dataset_kwargs):
     check_same_shape = dataset_kwargs.pop("check_same_shape", True)
     collate_fn = dataset_kwargs.pop("collate_fn", None)
+    distributed = bool(dataset_kwargs.pop("distributed", False))
 
     if isinstance(data_path, (list, tuple)):
         dataset = MultiFileDataset(
@@ -853,10 +855,19 @@ def build_file_dataloader(data_path, batch_size=64, shuffle=False, num_workers=0
     else:
         dataset = build_dataset(data_path, **dataset_kwargs)
 
+    sampler = None
+    if distributed:
+        sampler = DistributedSampler(
+            dataset,
+            shuffle=shuffle,
+            drop_last=drop_last,
+        )
+
     return DataLoader(
         dataset,
         batch_size=batch_size,
-        shuffle=shuffle,
+        shuffle=(shuffle and sampler is None),
+        sampler=sampler,
         num_workers=num_workers,
         drop_last=drop_last,
         pin_memory=pin_memory,

@@ -2,8 +2,6 @@ import datetime
 import functools
 import os
 
-import torch
-
 from trainer.fine_tuning_trainer import train_finetuning
 from trainer.pretraining_trainer import train_pretraining
 from utils.config import save_args_yaml
@@ -18,6 +16,14 @@ from utils.data_loader import pad_time_collate
 from utils.data_loader import pad_timefreq_collate
 from utils.data_loader import infer_num_classes_from_file
 from utils.data_loader import inspect_data_file
+from utils.distributed import barrier
+from utils.distributed import broadcast_object
+from utils.distributed import cleanup_distributed
+from utils.distributed import get_world_size
+from utils.distributed import init_distributed
+from utils.distributed import is_main_process
+from utils.distributed import per_rank_batch_size
+from utils.distributed import select_device
 from utils.precision import precision_summary
 from utils.run_logging import safe_tag
 from utils.run_logging import write_run_info
@@ -85,12 +91,6 @@ def configure_model_arch(args):
         args.input_domain = "time"
     else:
         raise ValueError("Unsupported model_arch: %s" % args.model_arch)
-
-
-def select_device(device_name):
-    if device_name == "auto":
-        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    return torch.device(device_name)
 
 
 def _split_stems(split, require_targets=False):
@@ -231,9 +231,10 @@ def _uses_parquet(data_paths):
 
 
 def _stage_batch_size(args, require_targets):
-    if require_targets:
-        return args.finetune_batch_size
-    return args.pretrain_batch_size
+    global_batch_size = args.finetune_batch_size if require_targets else args.pretrain_batch_size
+    if getattr(args, "distributed", False):
+        return per_rank_batch_size(global_batch_size)
+    return global_batch_size
 
 
 def build_dataloaders(args, device, data_dir, data_ids, require_targets):
@@ -313,6 +314,7 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
             transform=transform,
             target_transform=target_transform,
             collate_fn=collate_fn,
+            distributed=getattr(args, "distributed", False),
         )
 
     if len(dataloaders) == 0:
@@ -419,6 +421,11 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
 
     print("%s summary:" % role)
     print("  Device: %s" % device)
+    if getattr(args, "distributed", False):
+        print("  Distributed: world_size=%d local_batch_size=%d" % (
+            get_world_size(),
+            _stage_batch_size(args, role == "Fine-tuning"),
+        ))
     print("  Precision: %s" % precision_summary(args, device))
     print("  Data dir: %s" % data_dir)
     print("  Data ids: %s" % _format_data_ids(data_ids))
@@ -548,87 +555,107 @@ def save_run_args(args):
 
 
 def run(args):
-    set_seed(args.seed)
-    apply_model_config(args)
-    configure_model_arch(args)
-    device = select_device(args.device)
+    init_distributed(args)
+    try:
+        set_seed(args.seed + int(getattr(args, "rank", 0)))
+        apply_model_config(args)
+        configure_model_arch(args)
+        device = select_device(args)
 
-    pretrain_loaders = None
-    pretrain_data_ids = []
-    if args.stage in ["pretrain", "all"]:
-        pretrain_loaders, pretrain_data_ids = build_dataloaders(
-            args,
-            device,
-            args.pretrain_data_dir,
-            args.pretrain_data_ids,
-            require_targets=False,
-        )
-        args.pretrain_data_ids = pretrain_data_ids
-        _check_required_splits(pretrain_loaders, "Pretraining")
+        pretrain_loaders = None
+        pretrain_data_ids = []
+        if args.stage in ["pretrain", "all"]:
+            pretrain_loaders, pretrain_data_ids = build_dataloaders(
+                args,
+                device,
+                args.pretrain_data_dir,
+                args.pretrain_data_ids,
+                require_targets=False,
+            )
+            args.pretrain_data_ids = pretrain_data_ids
+            _check_required_splits(pretrain_loaders, "Pretraining")
 
-    finetune_loaders = None
-    finetune_data_ids = []
-    if args.stage in ["finetune", "all"]:
-        finetune_loaders, finetune_data_ids = build_dataloaders(
-            args,
-            device,
-            args.finetune_data_dir,
-            args.finetune_data_ids,
-            require_targets=True,
-        )
-        args.finetune_data_ids = finetune_data_ids
-        _check_required_splits(finetune_loaders, "Fine-tuning")
-        _ensure_test_split(finetune_loaders, "Fine-tuning")
+        finetune_loaders = None
+        finetune_data_ids = []
+        if args.stage in ["finetune", "all"]:
+            finetune_loaders, finetune_data_ids = build_dataloaders(
+                args,
+                device,
+                args.finetune_data_dir,
+                args.finetune_data_ids,
+                require_targets=True,
+            )
+            args.finetune_data_ids = finetune_data_ids
+            _check_required_splits(finetune_loaders, "Fine-tuning")
+            _ensure_test_split(finetune_loaders, "Fine-tuning")
 
-    make_run_dirs(args, pretrain_data_ids, finetune_data_ids)
-    save_run_args(args)
+        if is_main_process():
+            make_run_dirs(args, pretrain_data_ids, finetune_data_ids)
+            save_run_args(args)
+            run_paths = {
+                "run_name": args.run_name,
+                "arch_output_dir": args.arch_output_dir,
+                "run_dir": args.run_dir,
+                "pretrain_dir": args.pretrain_dir,
+                "finetune_dir": args.finetune_dir,
+            }
+        else:
+            run_paths = None
+        run_paths = broadcast_object(run_paths, src=0)
+        for key, value in run_paths.items():
+            setattr(args, key, value)
+        barrier()
 
-    pretrained_path = args.pretrained_path
-    if pretrain_loaders is not None:
-        infer_data_shape(args, pretrain_loaders["train"], infer_labels=False)
-        print_run_summary(
-            args,
-            "Pretraining",
-            pretrain_loaders,
-            device,
-            args.pretrain_data_dir,
-            pretrain_data_ids,
-            init_checkpoint="",
-        )
-        print_dataset_summary(
-            "Pretraining",
-            args.pretrain_data_dir,
-            pretrain_loaders,
-        )
-        result = train_pretraining(
-            args,
-            pretrain_loaders["train"],
-            pretrain_loaders.get("val"),
-            device,
-        )
-        pretrained_path = result["best_path"] or pretrained_path
+        pretrained_path = args.pretrained_path
+        if pretrain_loaders is not None:
+            infer_data_shape(args, pretrain_loaders["train"], infer_labels=False)
+            if is_main_process():
+                print_run_summary(
+                    args,
+                    "Pretraining",
+                    pretrain_loaders,
+                    device,
+                    args.pretrain_data_dir,
+                    pretrain_data_ids,
+                    init_checkpoint="",
+                )
+                print_dataset_summary(
+                    "Pretraining",
+                    args.pretrain_data_dir,
+                    pretrain_loaders,
+                )
+            result = train_pretraining(
+                args,
+                pretrain_loaders["train"],
+                pretrain_loaders.get("val"),
+                device,
+            )
+            pretrained_path = result["best_path"] or pretrained_path
 
-    if finetune_loaders is not None:
-        infer_data_shape(args, finetune_loaders["train"], infer_labels=True)
-        print_run_summary(
-            args,
-            "Fine-tuning",
-            finetune_loaders,
-            device,
-            args.finetune_data_dir,
-            finetune_data_ids,
-            init_checkpoint=pretrained_path,
-        )
-        print_dataset_summary(
-            "Fine-tuning",
-            args.finetune_data_dir,
-            finetune_loaders,
-        )
-        train_finetuning(
-            args,
-            finetune_loaders["train"],
-            finetune_loaders["val"],
-            finetune_loaders.get("test"),
-            device,
-            pretrained_path=pretrained_path,
-        )
+        if finetune_loaders is not None:
+            infer_data_shape(args, finetune_loaders["train"], infer_labels=True)
+            if is_main_process():
+                print_run_summary(
+                    args,
+                    "Fine-tuning",
+                    finetune_loaders,
+                    device,
+                    args.finetune_data_dir,
+                    finetune_data_ids,
+                    init_checkpoint=pretrained_path,
+                )
+                print_dataset_summary(
+                    "Fine-tuning",
+                    args.finetune_data_dir,
+                    finetune_loaders,
+                )
+            train_finetuning(
+                args,
+                finetune_loaders["train"],
+                finetune_loaders["val"],
+                finetune_loaders.get("test"),
+                device,
+                pretrained_path=pretrained_path,
+            )
+    finally:
+        cleanup_distributed()

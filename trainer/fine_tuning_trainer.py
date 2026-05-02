@@ -2,11 +2,19 @@ import os
 
 import numpy as np
 import torch
+import torch.nn as nn
 
 from model.factory import build_model
 from utils.checkpoint import load_checkpoint
 from utils.checkpoint import load_matching_weights
 from utils.checkpoint import save_checkpoint
+from utils.distributed import barrier
+from utils.distributed import base_model
+from utils.distributed import is_distributed
+from utils.distributed import is_main_process
+from utils.distributed import reduce_sum_tensor
+from utils.distributed import set_sampler_epoch
+from utils.distributed import wrap_model
 from utils.losses import classification_loss
 from utils.model_summary import print_model_summary
 from utils.precision import autocast_context
@@ -15,6 +23,15 @@ from utils.precision import optimizer_step
 from utils.progress import iter_batches
 from utils.run_logging import run_core_lines
 from utils.scheduler import build_scheduler
+
+
+class _FinetuneDDPAdapter(nn.Module):
+    def __init__(self, model):
+        super().__init__()
+        self.model = model
+
+    def forward(self, x):
+        return self.model.classify(x)
 
 
 def _save_finetune_result(path, args, best_val_f1, best_path, test_metrics):
@@ -85,6 +102,20 @@ def macro_f1_score(targets, preds, num_classes):
     return float(np.mean(f1_scores))
 
 
+def _macro_f1_from_confusion(confusion):
+    f1_scores = []
+    for class_id in range(confusion.size(0)):
+        tp = confusion[class_id, class_id].item()
+        fp = confusion[:, class_id].sum().item() - tp
+        fn = confusion[class_id, :].sum().item() - tp
+        denominator = 2 * tp + fp + fn
+        if denominator == 0:
+            f1_scores.append(0.0)
+        else:
+            f1_scores.append((2 * tp) / denominator)
+    return float(np.mean(f1_scores))
+
+
 def _effective_steps(loader, limit):
     if limit > 0:
         return min(len(loader), limit)
@@ -116,13 +147,31 @@ def _run_epoch(args, model, loader, device, phase, epoch=None,
     else:
         description = "Finetune %s %03d/%03d" % (phase, epoch, total_epochs)
 
-    for _, batch, progress_bar in iter_batches(loader, limit, description):
+    if is_train:
+        set_sampler_epoch(loader, epoch)
+
+    confusion = torch.zeros(
+        args.num_classes,
+        args.num_classes,
+        device=device,
+        dtype=torch.float64,
+    )
+
+    for _, batch, progress_bar in iter_batches(
+        loader,
+        limit,
+        description,
+        enabled=is_main_process(),
+    ):
         x, y, freq_mask = _batch_to_xy(batch, device)
 
         if is_train:
             optimizer.zero_grad(set_to_none=True)
             with autocast_context(args, device):
-                logits = model.classify(x)
+                if is_distributed():
+                    logits = model(x)
+                else:
+                    logits = model.classify(x)
                 loss = classification_loss(logits, y)
             optimizer_step(
                 loss,
@@ -136,7 +185,10 @@ def _run_epoch(args, model, loader, device, phase, epoch=None,
         else:
             with torch.no_grad():
                 with autocast_context(args, device):
-                    logits = model.classify(x)
+                    if is_distributed():
+                        logits = model(x)
+                    else:
+                        logits = model.classify(x)
                     loss = classification_loss(logits, y)
 
         preds = logits.argmax(dim=1)
@@ -146,22 +198,39 @@ def _run_epoch(args, model, loader, device, phase, epoch=None,
         total_correct += (preds == y).sum().item()
         all_preds.append(preds.detach().cpu())
         all_targets.append(y.detach().cpu())
+        valid = (y >= 0) & (y < args.num_classes)
+        flat_indices = y[valid] * args.num_classes + preds[valid]
+        confusion += torch.bincount(
+            flat_indices,
+            minlength=args.num_classes * args.num_classes,
+        ).view(args.num_classes, args.num_classes).to(dtype=confusion.dtype)
         progress_bar.set_postfix(
             loss="%.4f" % (total_loss / total_samples),
             acc="%.4f" % (total_correct / total_samples),
         )
 
+    totals = torch.tensor(
+        [total_loss, float(total_samples), float(total_correct)],
+        device=device,
+        dtype=torch.float64,
+    )
+    reduce_sum_tensor(totals)
+    reduce_sum_tensor(confusion)
+    total_loss = float(totals[0].item())
+    total_samples = int(totals[1].item())
+    total_correct = int(totals[2].item())
+
     if total_samples == 0:
         raise RuntimeError("No batches were processed during fine-tuning")
 
-    preds_np = torch.cat(all_preds).numpy()
-    targets_np = torch.cat(all_targets).numpy()
     metrics = {
         "loss": total_loss / total_samples,
         "accuracy": total_correct / total_samples,
-        "macro_f1": macro_f1_score(targets_np, preds_np, args.num_classes),
+        "macro_f1": _macro_f1_from_confusion(confusion.detach().cpu()),
     }
     if return_outputs:
+        preds_np = torch.cat(all_preds).numpy()
+        targets_np = torch.cat(all_targets).numpy()
         metrics["preds"] = preds_np
         metrics["targets"] = targets_np
     return metrics
@@ -170,14 +239,17 @@ def _run_epoch(args, model, loader, device, phase, epoch=None,
 def train_finetuning(args, train_loader, val_loader, test_loader, device,
                      pretrained_path=""):
     model = build_model(args).to(device)
-    print_model_summary(
-        model,
-        name="fine-tuning",
-        save_path=os.path.join(args.finetune_dir, "model_summary.txt"),
-    )
+    if is_main_process():
+        print_model_summary(
+            model,
+            name="fine-tuning",
+            save_path=os.path.join(args.finetune_dir, "model_summary.txt"),
+        )
 
     if pretrained_path:
         load_matching_weights(model, pretrained_path, map_location=device)
+    if is_distributed():
+        model = wrap_model(_FinetuneDDPAdapter(model), device)
 
     optimizer = torch.optim.AdamW(
         model.parameters(),
@@ -232,46 +304,51 @@ def train_finetuning(args, train_loader, val_loader, test_loader, device,
         history["train_accuracy"].append(train_metrics["accuracy"])
         history["val_accuracy"].append(val_metrics["accuracy"])
 
-        print(
-            "Finetune epoch %03d/%03d | "
-            "train_loss %.6f acc %.4f f1 %.4f | "
-            "val_loss %.6f acc %.4f f1 %.4f"
-            % (
-                epoch,
-                args.finetune_epochs,
-                train_metrics["loss"],
-                train_metrics["accuracy"],
-                train_metrics["macro_f1"],
-                val_metrics["loss"],
-                val_metrics["accuracy"],
-                val_metrics["macro_f1"],
+        if is_main_process():
+            print(
+                "Finetune epoch %03d/%03d | "
+                "train_loss %.6f acc %.4f f1 %.4f | "
+                "val_loss %.6f acc %.4f f1 %.4f"
+                % (
+                    epoch,
+                    args.finetune_epochs,
+                    train_metrics["loss"],
+                    train_metrics["accuracy"],
+                    train_metrics["macro_f1"],
+                    val_metrics["loss"],
+                    val_metrics["accuracy"],
+                    val_metrics["macro_f1"],
+                )
             )
-        )
 
         if val_metrics["macro_f1"] > best_f1:
             best_f1 = val_metrics["macro_f1"]
             epochs_without_improvement = 0
-            save_checkpoint(
-                best_path,
-                model,
-                optimizer=optimizer,
-                scheduler=scheduler,
-                epoch=epoch,
-                metric=val_metrics["macro_f1"],
-                args=args,
-            )
+            if is_main_process():
+                save_checkpoint(
+                    best_path,
+                    base_model(model),
+                    optimizer=optimizer,
+                    scheduler=scheduler,
+                    epoch=epoch,
+                    metric=val_metrics["macro_f1"],
+                    args=args,
+                )
         else:
             epochs_without_improvement += 1
+        barrier()
 
         if args.early_stopping_patience > 0 and epochs_without_improvement >= args.early_stopping_patience:
-            print(
-                "Early stopping triggered after %d epochs without improvement."
-                % epochs_without_improvement
-            )
+            if is_main_process():
+                print(
+                    "Early stopping triggered after %d epochs without improvement."
+                    % epochs_without_improvement
+                )
             break
 
+    barrier()
     checkpoint = load_checkpoint(best_path, map_location=device)
-    model.load_state_dict(checkpoint["model"])
+    base_model(model).load_state_dict(checkpoint["model"])
 
     if test_loader is not None:
         test_metrics = _run_epoch(
@@ -282,24 +359,27 @@ def train_finetuning(args, train_loader, val_loader, test_loader, device,
             phase="test",
             return_outputs=False,
         )
-        print(
-            "Test | loss %.6f acc %.4f f1 %.4f"
-            % (
-                test_metrics["loss"],
-                test_metrics["accuracy"],
-                test_metrics["macro_f1"],
+        if is_main_process():
+            print(
+                "Test | loss %.6f acc %.4f f1 %.4f"
+                % (
+                    test_metrics["loss"],
+                    test_metrics["accuracy"],
+                    test_metrics["macro_f1"],
+                )
             )
-        )
     else:
         test_metrics = {}
 
-    _save_finetune_result(
-        os.path.join(args.finetune_dir, "final_result.txt"),
-        args,
-        best_f1,
-        best_path,
-        test_metrics,
-    )
+    if is_main_process():
+        _save_finetune_result(
+            os.path.join(args.finetune_dir, "final_result.txt"),
+            args,
+            best_f1,
+            best_path,
+            test_metrics,
+        )
+    barrier()
     return {
         "best_path": best_path,
         "best_val_f1": best_f1,

@@ -7,7 +7,7 @@ import torch
 def args_to_dict(args):
     if args is None:
         return {}
-    if isinstance(args, Namespace):
+    if isinstance(args, Namespace) or hasattr(args, "__dict__"):
         return vars(args).copy()
     if isinstance(args, dict):
         return args.copy()
