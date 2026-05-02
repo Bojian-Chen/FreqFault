@@ -178,8 +178,12 @@ def build_base_transform(target_seq_len=0, input_domain="time"):
         transforms.append(FFTMagnitude())
     elif input_domain == "timefreq":
         transforms.append(TimeFrequencyPair())
-    else:
+    elif input_domain == "time":
         transforms.append(ResampleLength(target_seq_len))
+    elif input_domain == "time_masked":
+        pass
+    else:
+        raise ValueError("Unsupported input_domain: %s" % input_domain)
     return ComposeTransforms(transforms)
 
 
@@ -220,8 +224,12 @@ def build_transform(data_normalize="none", augment_methods=None,
 
     if input_domain == "fft_mag":
         transforms.append(FFTMagnitude())
-    else:
+    elif input_domain == "time":
         transforms.append(ResampleLength(target_seq_len))
+    elif input_domain == "time_masked":
+        pass
+    else:
+        raise ValueError("Unsupported input_domain: %s" % input_domain)
 
     normalizer = _build_normalizer(data_normalize, dataset_stats)
     if normalizer is not None:
@@ -704,12 +712,12 @@ def dataset_entries(dataset):
     }]
 
 
-def pad_frequency_collate(batch):
+def pad_time_collate(batch):
     xs = [item[0] for item in batch]
     ys = [item[1] for item in batch]
     max_len = max(int(x.shape[-1]) for x in xs)
     padded_xs = []
-    freq_masks = []
+    time_masks = []
 
     for x in xs:
         valid_len = int(x.shape[-1])
@@ -718,6 +726,45 @@ def pad_frequency_collate(batch):
         padded_xs.append(x)
 
         mask = torch.zeros(max_len, dtype=torch.bool)
+        mask[:valid_len] = True
+        time_masks.append(mask)
+
+    y0 = ys[0]
+    if torch.is_tensor(y0):
+        y = torch.stack(ys, dim=0)
+    else:
+        y = torch.as_tensor(ys)
+
+    return {
+        "time_x": torch.stack(padded_xs, dim=0),
+        "time_mask": torch.stack(time_masks, dim=0),
+        "y": y,
+    }
+
+
+def pad_frequency_collate(batch, max_freq_bins=600):
+    xs = [item[0] for item in batch]
+    ys = [item[1] for item in batch]
+    max_freq_bins = int(max_freq_bins)
+    if max_freq_bins > 0:
+        freq_output_len = max_freq_bins
+    else:
+        freq_output_len = max(max(0, int(x.shape[-1]) - 1) for x in xs)
+    padded_xs = []
+    freq_masks = []
+
+    for x in xs:
+        valid_len = int(x.shape[-1])
+        if valid_len > 0:
+            x = x[..., 1:]
+            valid_len -= 1
+        valid_len = min(valid_len, freq_output_len)
+        x = x[..., :valid_len]
+        if valid_len < freq_output_len:
+            x = F.pad(x, (0, freq_output_len - valid_len))
+        padded_xs.append(x)
+
+        mask = torch.zeros(freq_output_len, dtype=torch.bool)
         mask[:valid_len] = True
         freq_masks.append(mask)
 
@@ -728,18 +775,22 @@ def pad_frequency_collate(batch):
         y = torch.as_tensor(ys)
 
     return {
-        "x": torch.stack(padded_xs, dim=0),
-        "y": y,
+        "freq_x": torch.stack(padded_xs, dim=0),
         "freq_mask": torch.stack(freq_masks, dim=0),
+        "y": y,
     }
 
 
-def pad_timefreq_collate(batch):
+def pad_timefreq_collate(batch, max_freq_bins=600):
     xs = [item[0] for item in batch]
     ys = [item[1] for item in batch]
 
     max_time_len = max(int(x["time_x"].shape[-1]) for x in xs)
-    max_freq_len = max(int(x["freq_x"].shape[-1]) for x in xs)
+    max_freq_bins = int(max_freq_bins)
+    if max_freq_bins > 0:
+        freq_output_len = max_freq_bins
+    else:
+        freq_output_len = max(max(0, int(x["freq_x"].shape[-1]) - 1) for x in xs)
     padded_time_xs = []
     padded_freq_xs = []
     time_masks = []
@@ -759,11 +810,16 @@ def pad_timefreq_collate(batch):
         time_masks.append(time_mask)
 
         valid_freq_len = int(freq_x.shape[-1])
-        if valid_freq_len < max_freq_len:
-            freq_x = F.pad(freq_x, (0, max_freq_len - valid_freq_len))
+        if valid_freq_len > 0:
+            freq_x = freq_x[..., 1:]
+            valid_freq_len -= 1
+        valid_freq_len = min(valid_freq_len, freq_output_len)
+        freq_x = freq_x[..., :valid_freq_len]
+        if valid_freq_len < freq_output_len:
+            freq_x = F.pad(freq_x, (0, freq_output_len - valid_freq_len))
         padded_freq_xs.append(freq_x)
 
-        freq_mask = torch.zeros(max_freq_len, dtype=torch.bool)
+        freq_mask = torch.zeros(freq_output_len, dtype=torch.bool)
         freq_mask[:valid_freq_len] = True
         freq_masks.append(freq_mask)
 

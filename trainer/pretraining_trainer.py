@@ -10,12 +10,13 @@ from utils.precision import autocast_context
 from utils.precision import make_grad_scaler
 from utils.precision import optimizer_step
 from utils.progress import iter_batches
+from utils.run_logging import run_core_lines
 from utils.scheduler import build_scheduler
 
 
 def _save_pretrain_result(path, args, best_loss, best_path):
-    lines = [
-        "stage: pretrain",
+    lines = run_core_lines(args) + [
+        "result_stage: pretrain",
         "pretrain_method: %s" % args.pretrain_method,
         "best_val_loss: %.6f" % best_loss,
         "best_checkpoint: %s" % best_path,
@@ -30,7 +31,7 @@ def _batch_to_x(batch, device):
     if isinstance(batch, (list, tuple)):
         x = batch[0]
     elif isinstance(batch, dict):
-        if "time_x" in batch and "freq_x" in batch:
+        if "time_x" in batch or "freq_x" in batch:
             moved = {}
             for key, value in batch.items():
                 if not torch.is_tensor(value):
@@ -55,12 +56,7 @@ def _compute_loss(args, model, criterion, x, freq_mask=None):
         loss, _, _ = model(x)
         return loss
 
-    if getattr(args, "model_arch", "unifault") == "timefreq_moe":
-        z1, z2 = model.cl_pretrain(x)
-    elif getattr(args, "model_arch", "unifault") == "freq_moe":
-        z1, z2 = model.cl_pretrain(x, freq_mask=freq_mask)
-    else:
-        z1, z2 = model.cl_pretrain(x)
+    z1, z2 = model.cl_pretrain(x)
     return criterion(z1, z2)
 
 
@@ -118,14 +114,17 @@ def train_pretraining(args, train_loader, val_loader, device):
 
     if (
         args.pretrain_method == "mae" and
-        getattr(args, "model_arch", "unifault") in ["freq_moe", "timefreq_moe"]
+        getattr(args, "model_arch", "unifault") in ["time_only", "freq_only", "timefreq"]
     ):
         raise ValueError("%s does not support MAE pretraining" % args.model_arch)
 
-    pretrain_num_classes = (
-        args.projection_dim
-        if args.pretrain_method == "contrastive" else args.num_classes
-    )
+    if args.pretrain_method == "contrastive":
+        if getattr(args, "model_arch", "unifault") in ["time_only", "freq_only", "timefreq"]:
+            pretrain_num_classes = 0
+        else:
+            pretrain_num_classes = args.projection_dim
+    else:
+        pretrain_num_classes = args.num_classes
     model = build_model(
         args,
         num_classes=pretrain_num_classes,

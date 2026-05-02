@@ -13,12 +13,13 @@ from utils.precision import autocast_context
 from utils.precision import make_grad_scaler
 from utils.precision import optimizer_step
 from utils.progress import iter_batches
+from utils.run_logging import run_core_lines
 from utils.scheduler import build_scheduler
 
 
-def _save_finetune_result(path, best_val_f1, best_path, test_metrics):
-    lines = [
-        "stage: finetune",
+def _save_finetune_result(path, args, best_val_f1, best_path, test_metrics):
+    lines = run_core_lines(args) + [
+        "result_stage: finetune",
         "best_val_macro_f1: %.6f" % best_val_f1,
         "best_checkpoint: %s" % best_path,
     ]
@@ -37,7 +38,7 @@ def _save_finetune_result(path, best_val_f1, best_path, test_metrics):
 def _batch_to_xy(batch, device):
     freq_mask = None
     if isinstance(batch, dict):
-        if "time_x" in batch and "freq_x" in batch:
+        if "time_x" in batch or "freq_x" in batch:
             moved = {}
             for key, value in batch.items():
                 if not torch.is_tensor(value):
@@ -121,12 +122,7 @@ def _run_epoch(args, model, loader, device, phase, epoch=None,
         if is_train:
             optimizer.zero_grad(set_to_none=True)
             with autocast_context(args, device):
-                if getattr(args, "model_arch", "unifault") == "timefreq_moe":
-                    logits = model.classify(x)
-                elif getattr(args, "model_arch", "unifault") == "freq_moe":
-                    logits = model.classify(x, freq_mask=freq_mask)
-                else:
-                    logits = model.classify(x)
+                logits = model.classify(x)
                 loss = classification_loss(logits, y)
             optimizer_step(
                 loss,
@@ -140,12 +136,7 @@ def _run_epoch(args, model, loader, device, phase, epoch=None,
         else:
             with torch.no_grad():
                 with autocast_context(args, device):
-                    if getattr(args, "model_arch", "unifault") == "timefreq_moe":
-                        logits = model.classify(x)
-                    elif getattr(args, "model_arch", "unifault") == "freq_moe":
-                        logits = model.classify(x, freq_mask=freq_mask)
-                    else:
-                        logits = model.classify(x)
+                    logits = model.classify(x)
                     loss = classification_loss(logits, y)
 
         preds = logits.argmax(dim=1)
@@ -304,6 +295,7 @@ def train_finetuning(args, train_loader, val_loader, test_loader, device,
 
     _save_finetune_result(
         os.path.join(args.finetune_dir, "final_result.txt"),
+        args,
         best_f1,
         best_path,
         test_metrics,

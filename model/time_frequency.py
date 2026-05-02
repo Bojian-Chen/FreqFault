@@ -1,0 +1,571 @@
+import math
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+
+def _sincos_from_values(values, embed_dim):
+    values = values.reshape(-1)
+    div_term = torch.exp(
+        torch.arange(0, embed_dim, 2, device=values.device, dtype=values.dtype)
+        * -(math.log(10000.0) / embed_dim)
+    )
+    pe = torch.zeros(values.numel(), embed_dim, device=values.device, dtype=values.dtype)
+    pe[:, 0::2] = torch.sin(values.unsqueeze(1) * div_term)
+    pe[:, 1::2] = torch.cos(values.unsqueeze(1) * div_term[:pe[:, 1::2].shape[1]])
+    return pe
+
+
+def _compatible_num_heads(embed_dim, requested_heads):
+    requested_heads = int(requested_heads)
+    if embed_dim % requested_heads == 0:
+        return requested_heads
+    for heads in range(min(requested_heads, embed_dim), 0, -1):
+        if embed_dim % heads == 0:
+            return heads
+    return 1
+
+
+def _make_transformer_encoder(embed_dim, heads, depth, dropout):
+    encoder_layer = nn.TransformerEncoderLayer(
+        d_model=embed_dim,
+        nhead=_compatible_num_heads(embed_dim, heads),
+        dim_feedforward=4 * embed_dim,
+        dropout=dropout,
+        activation="gelu",
+        batch_first=True,
+    )
+    return nn.TransformerEncoder(
+        encoder_layer,
+        num_layers=max(1, int(depth)),
+        norm=nn.LayerNorm(embed_dim),
+    )
+
+
+def _masked_mean(tokens, token_mask):
+    weights = token_mask.to(dtype=tokens.dtype).unsqueeze(-1)
+    return (tokens * weights).sum(dim=1) / weights.sum(dim=1).clamp_min(1.0)
+
+
+def _make_projector(embed_dim, projection_dim):
+    return nn.Sequential(
+        nn.Linear(embed_dim, embed_dim),
+        nn.GELU(),
+        nn.Linear(embed_dim, projection_dim),
+    )
+
+
+def _make_single_classifier(embed_dim, num_classes, dropout):
+    if num_classes <= 0:
+        return None
+    return nn.Sequential(
+        nn.LayerNorm(embed_dim),
+        nn.Linear(embed_dim, embed_dim),
+        nn.GELU(),
+        nn.Dropout(p=dropout),
+        nn.Linear(embed_dim, num_classes),
+    )
+
+
+def _make_dual_classifier(embed_dim, num_classes, dropout):
+    if num_classes <= 0:
+        return None
+    return nn.Sequential(
+        nn.LayerNorm(2 * embed_dim),
+        nn.Linear(2 * embed_dim, embed_dim),
+        nn.GELU(),
+        nn.Dropout(p=dropout),
+        nn.Linear(embed_dim, num_classes),
+    )
+
+
+def _masked_time_shift(x, time_mask=None, shift_ratio=0.05):
+    if time_mask is None:
+        max_shift = int(x.shape[-1] * float(shift_ratio))
+        if max_shift <= 0:
+            return x.clone()
+        shifts = torch.randint(
+            -max_shift,
+            max_shift + 1,
+            (x.size(0),),
+            device=x.device,
+        )
+        shifted = x.clone()
+        for batch_id, shift in enumerate(shifts.tolist()):
+            shifted[batch_id] = torch.roll(x[batch_id], shifts=shift, dims=-1)
+        return shifted
+
+    shifted = torch.zeros_like(x)
+    time_mask = time_mask.to(device=x.device, dtype=torch.bool)
+    valid_lengths = time_mask.sum(dim=1).detach().cpu().tolist()
+    for batch_id, valid_len in enumerate(valid_lengths):
+        valid_len = int(valid_len)
+        if valid_len <= 0:
+            continue
+        max_shift = int(valid_len * float(shift_ratio))
+        shift = 0
+        if max_shift > 0:
+            shift = int(torch.randint(
+                -max_shift,
+                max_shift + 1,
+                (1,),
+                device=x.device,
+            ).item())
+        shifted[batch_id, :, :valid_len] = torch.roll(
+            x[batch_id, :, :valid_len],
+            shifts=shift,
+            dims=-1,
+        )
+    return shifted
+
+
+def _masked_scale_jitter(x, data_mask=None, scale_std=0.1, jitter_std=0.01):
+    valid = None
+    if data_mask is not None:
+        valid = data_mask.to(device=x.device, dtype=torch.bool).unsqueeze(1)
+    scale = torch.normal(
+        mean=1.0,
+        std=float(scale_std),
+        size=(x.size(0), x.size(1), 1),
+        device=x.device,
+        dtype=x.dtype,
+    )
+    augmented = x * scale
+    if jitter_std > 0:
+        augmented = augmented + torch.randn_like(x) * float(jitter_std)
+    if valid is not None:
+        augmented = augmented.masked_fill(~valid, 0.0)
+    return augmented
+
+
+def _augment_spectrum(x, freq_mask=None, scale_std=0.1, bin_dropout=0.05):
+    scale = torch.normal(
+        mean=1.0,
+        std=float(scale_std),
+        size=(x.size(0), x.size(1), 1),
+        device=x.device,
+        dtype=x.dtype,
+    )
+    augmented = x * scale
+    if x.size(-1) > 1 and bin_dropout > 0:
+        drop = torch.rand(
+            x.size(0),
+            1,
+            x.size(-1),
+            device=x.device,
+        ) < float(bin_dropout)
+        augmented = augmented.masked_fill(drop, 0.0)
+    if freq_mask is not None:
+        valid = freq_mask.to(device=x.device, dtype=torch.bool).unsqueeze(1)
+        augmented = augmented.masked_fill(~valid, 0.0)
+    return augmented
+
+
+class ContinuousTimeTokenizer(nn.Module):
+    """Patch-by-physical-time tokenizer with RBF continuous kernel aggregation."""
+
+    def __init__(self, args):
+        super().__init__()
+        self.num_channels = int(args.num_channels)
+        self.embed_dim = int(args.embed_dim)
+        self.window_seconds = float(args.window_seconds)
+        self.time_patch_seconds = float(args.time_patch_seconds)
+
+        if self.window_seconds <= 0:
+            raise ValueError("window_seconds must be > 0")
+        if self.time_patch_seconds <= 0:
+            raise ValueError("time_patch_seconds must be > 0")
+
+        self.num_time_tokens = max(
+            1,
+            int(math.ceil(self.window_seconds / self.time_patch_seconds - 1e-9)),
+        )
+        center = 0.5 * self.time_patch_seconds
+        sigma = max(self.time_patch_seconds * 0.25, 1e-6)
+        self.point_proj = nn.Linear(self.num_channels, self.embed_dim)
+        self.rbf_center = nn.Parameter(torch.full((self.embed_dim,), center))
+        self.rbf_log_sigma = nn.Parameter(torch.full((self.embed_dim,), math.log(sigma)))
+        self.pos_drop = nn.Dropout(p=float(args.dropout))
+
+    def _window_plan(self, valid_lengths):
+        plans = []
+        for valid_len in valid_lengths:
+            valid_len = max(1, int(valid_len))
+            if valid_len < self.num_time_tokens:
+                raise ValueError(
+                    "valid time length (%d) is shorter than num_time_tokens (%d)"
+                    % (valid_len, self.num_time_tokens)
+                )
+            windows = []
+            dt = self.window_seconds / float(valid_len)
+            for window_id in range(self.num_time_tokens):
+                start = (window_id * valid_len) // self.num_time_tokens
+                end = ((window_id + 1) * valid_len) // self.num_time_tokens
+                windows.append((start, end, dt))
+            plans.append(windows)
+        return plans
+
+    def forward(self, x, time_mask=None):
+        if x.ndim != 3:
+            raise ValueError("Expected input shape [B, C, L], got %s" % (tuple(x.shape),))
+        batch_size, num_channels, seq_len = x.shape
+        if num_channels != self.num_channels:
+            raise ValueError(
+                "Input channels is %d, but tokenizer was built for %d"
+                % (num_channels, self.num_channels)
+            )
+
+        if time_mask is None:
+            time_mask = torch.ones(
+                batch_size,
+                seq_len,
+                device=x.device,
+                dtype=torch.bool,
+            )
+        else:
+            time_mask = time_mask.to(device=x.device, dtype=torch.bool)
+
+        valid_lengths = time_mask.sum(dim=1).detach().cpu().tolist()
+        plans = self._window_plan(valid_lengths)
+
+        segments = []
+        segment_masks = []
+        segment_times = []
+        batch_ids = []
+        window_ids = []
+        max_segment_len = 1
+        for batch_id, windows in enumerate(plans):
+            for window_id, (start, end, dt) in enumerate(windows):
+                segment = x[batch_id, :, start:end]
+                segment_mask = time_mask[batch_id, start:end]
+                length = int(segment.shape[-1])
+                rel_time = torch.arange(
+                    length,
+                    device=x.device,
+                    dtype=x.dtype,
+                ) * float(dt)
+                segments.append(segment)
+                segment_masks.append(segment_mask)
+                segment_times.append(rel_time)
+                batch_ids.append(batch_id)
+                window_ids.append(window_id)
+                max_segment_len = max(max_segment_len, length)
+
+        tokens = x.new_zeros(batch_size, self.num_time_tokens, self.embed_dim)
+        token_mask = torch.ones(
+            batch_size,
+            self.num_time_tokens,
+            device=x.device,
+            dtype=torch.bool,
+        )
+        if len(segments) == 0:
+            return tokens, token_mask
+
+        segment_tensor = x.new_zeros(len(segments), max_segment_len, self.num_channels)
+        segment_valid = torch.zeros(
+            len(segments),
+            max_segment_len,
+            device=x.device,
+            dtype=torch.bool,
+        )
+        time_values = x.new_zeros(len(segments), max_segment_len)
+        for index, (segment, segment_mask, rel_time) in enumerate(
+            zip(segments, segment_masks, segment_times)
+        ):
+            length = int(segment.shape[-1])
+            segment_tensor[index, :length, :] = segment.transpose(0, 1)
+            segment_valid[index, :length] = segment_mask
+            time_values[index, :length] = rel_time
+
+        point_features = self.point_proj(segment_tensor)
+        time_encoding = _sincos_from_values(
+            time_values,
+            self.embed_dim,
+        ).view(len(segments), max_segment_len, self.embed_dim)
+        point_features = point_features + time_encoding
+
+        sigma = self.rbf_log_sigma.exp().clamp_min(1e-6)
+        rbf_logits = -0.5 * (
+            (time_values.unsqueeze(-1) - self.rbf_center.view(1, 1, -1))
+            / sigma.view(1, 1, -1)
+        ) ** 2
+        rbf_logits = rbf_logits.masked_fill(
+            ~segment_valid.unsqueeze(-1),
+            torch.finfo(rbf_logits.dtype).min,
+        )
+        weights = torch.softmax(rbf_logits, dim=1)
+        weights = weights * segment_valid.unsqueeze(-1).to(dtype=weights.dtype)
+        weights = weights / weights.sum(dim=1, keepdim=True).clamp_min(1e-6)
+        token_values = (point_features * weights).sum(dim=1)
+
+        batch_ids = torch.as_tensor(batch_ids, device=x.device, dtype=torch.long)
+        window_ids = torch.as_tensor(window_ids, device=x.device, dtype=torch.long)
+        tokens[batch_ids, window_ids] = token_values
+
+        positions = torch.arange(
+            self.num_time_tokens,
+            device=x.device,
+            dtype=tokens.dtype,
+        )
+        tokens = tokens + _sincos_from_values(positions, self.embed_dim).unsqueeze(0)
+        tokens = self.pos_drop(tokens)
+        return tokens, token_mask
+
+
+class FrequencyBinTokenizer(nn.Module):
+    """One FFT bin per token with log-frequency sin/cos position encoding."""
+
+    def __init__(self, args):
+        super().__init__()
+        self.num_channels = int(args.num_channels)
+        self.embed_dim = int(args.embed_dim)
+        self.window_seconds = float(args.window_seconds)
+        if self.window_seconds <= 0:
+            raise ValueError("window_seconds must be > 0")
+        self.bin_proj = nn.Linear(self.num_channels, self.embed_dim)
+        self.pos_drop = nn.Dropout(p=float(args.dropout))
+
+    def forward(self, x, freq_mask=None):
+        if x.ndim != 3:
+            raise ValueError("Expected input shape [B, C, F], got %s" % (tuple(x.shape),))
+        batch_size, num_channels, freq_len = x.shape
+        if num_channels != self.num_channels:
+            raise ValueError(
+                "Input channels is %d, but tokenizer was built for %d"
+                % (num_channels, self.num_channels)
+            )
+
+        if freq_mask is None:
+            freq_mask = torch.ones(
+                batch_size,
+                freq_len,
+                device=x.device,
+                dtype=torch.bool,
+            )
+        else:
+            freq_mask = freq_mask.to(device=x.device, dtype=torch.bool)
+
+        tokens = self.bin_proj(x.transpose(1, 2))
+        freqs = torch.arange(1, freq_len + 1, device=x.device, dtype=tokens.dtype)
+        freqs = freqs / self.window_seconds
+        max_freq = freqs.max().clamp_min(1.0)
+        values = torch.log1p(freqs) / torch.log1p(max_freq)
+        values = values * max(1, freq_len - 1)
+        tokens = tokens + _sincos_from_values(values, self.embed_dim).unsqueeze(0)
+        tokens = self.pos_drop(tokens)
+        tokens = tokens.masked_fill(~freq_mask.unsqueeze(-1), 0.0)
+        return tokens, freq_mask
+
+
+class TimeFrequencyFeatureMixin:
+    def _encode_transformer(self, encoder, tokens, token_mask):
+        key_padding_mask = ~token_mask
+        empty_rows = token_mask.sum(dim=1) == 0
+        if empty_rows.any():
+            key_padding_mask = key_padding_mask.clone()
+            key_padding_mask[empty_rows, 0] = False
+
+        encoded = encoder(tokens, src_key_padding_mask=key_padding_mask)
+        encoded = encoded.masked_fill(~token_mask.unsqueeze(-1), 0.0)
+        return encoded
+
+    def encode_time_feature(self, time_x, time_mask=None):
+        tokens, token_mask = self.time_tokenizer(time_x, time_mask=time_mask)
+        encoded = self._encode_transformer(self.time_encoder, tokens, token_mask)
+        return _masked_mean(encoded, token_mask)
+
+    def encode_frequency_feature(self, freq_x, freq_mask=None):
+        tokens, token_mask = self.freq_tokenizer(freq_x, freq_mask=freq_mask)
+        encoded = self._encode_transformer(self.freq_encoder, tokens, token_mask)
+        return _masked_mean(encoded, token_mask)
+
+
+class TimeOnlyBackbone(nn.Module, TimeFrequencyFeatureMixin):
+    def __init__(self, args):
+        super().__init__()
+        self.args = args
+        self.embed_dim = int(args.embed_dim)
+        self.projection_dim = int(args.projection_dim)
+        self.num_classes = int(args.num_classes)
+        self.shift_ratio = float(getattr(args, "shift_ratio", 0.05))
+        self.scale_std = float(getattr(args, "scale_std", 0.1))
+        self.jitter_std = float(getattr(args, "jitter_std", 0.01))
+
+        self.time_tokenizer = ContinuousTimeTokenizer(args)
+        time_layers = int(getattr(args, "time_transformer_layers", args.depth))
+        self.time_encoder = _make_transformer_encoder(
+            self.embed_dim,
+            int(args.heads),
+            time_layers,
+            float(args.dropout),
+        )
+        self.time_projector = _make_projector(self.embed_dim, self.projection_dim)
+        self.head = _make_single_classifier(
+            self.embed_dim,
+            self.num_classes,
+            float(args.dropout),
+        )
+
+    def _unpack(self, batch):
+        if not isinstance(batch, dict):
+            raise TypeError("time_only expects a dict batch from pad_time_collate")
+        return batch["time_x"], batch.get("time_mask")
+
+    def forward(self, batch):
+        time_x, time_mask = self._unpack(batch)
+        return self.encode_time_feature(time_x, time_mask=time_mask)
+
+    def predict(self, features):
+        if self.head is None:
+            return features
+        return self.head(features)
+
+    def classify(self, batch):
+        return self.predict(self.forward(batch))
+
+    def cl_pretrain(self, batch):
+        time_x, time_mask = self._unpack(batch)
+        x_aug1 = _masked_time_shift(
+            time_x,
+            time_mask=time_mask,
+            shift_ratio=self.shift_ratio,
+        )
+        x_aug2 = _masked_scale_jitter(
+            time_x,
+            data_mask=time_mask,
+            scale_std=self.scale_std,
+            jitter_std=self.jitter_std,
+        )
+        z1 = self.time_projector(self.encode_time_feature(x_aug1, time_mask=time_mask))
+        z2 = self.time_projector(self.encode_time_feature(x_aug2, time_mask=time_mask))
+        return F.normalize(z1, dim=1), F.normalize(z2, dim=1)
+
+
+class FrequencyOnlyBackbone(nn.Module, TimeFrequencyFeatureMixin):
+    def __init__(self, args):
+        super().__init__()
+        self.args = args
+        self.embed_dim = int(args.embed_dim)
+        self.projection_dim = int(args.projection_dim)
+        self.num_classes = int(args.num_classes)
+        self.scale_std = float(getattr(args, "scale_std", 0.1))
+        self.freq_bin_dropout = float(getattr(args, "freq_bin_dropout", 0.05))
+
+        self.freq_tokenizer = FrequencyBinTokenizer(args)
+        freq_layers = int(getattr(args, "freq_transformer_layers", args.depth))
+        self.freq_encoder = _make_transformer_encoder(
+            self.embed_dim,
+            int(args.heads),
+            freq_layers,
+            float(args.dropout),
+        )
+        self.freq_projector = _make_projector(self.embed_dim, self.projection_dim)
+        self.head = _make_single_classifier(
+            self.embed_dim,
+            self.num_classes,
+            float(args.dropout),
+        )
+
+    def _unpack(self, batch):
+        if not isinstance(batch, dict):
+            raise TypeError("freq_only expects a dict batch from pad_frequency_collate")
+        freq_x = batch.get("freq_x", batch.get("x"))
+        if freq_x is None:
+            raise KeyError("freq_only batch must contain freq_x")
+        return freq_x, batch.get("freq_mask")
+
+    def forward(self, batch):
+        freq_x, freq_mask = self._unpack(batch)
+        return self.encode_frequency_feature(freq_x, freq_mask=freq_mask)
+
+    def predict(self, features):
+        if self.head is None:
+            return features
+        return self.head(features)
+
+    def classify(self, batch):
+        return self.predict(self.forward(batch))
+
+    def cl_pretrain(self, batch):
+        freq_x, freq_mask = self._unpack(batch)
+        x_aug1 = _augment_spectrum(
+            freq_x,
+            freq_mask=freq_mask,
+            scale_std=self.scale_std,
+            bin_dropout=self.freq_bin_dropout,
+        )
+        x_aug2 = _augment_spectrum(
+            freq_x,
+            freq_mask=freq_mask,
+            scale_std=self.scale_std,
+            bin_dropout=self.freq_bin_dropout,
+        )
+        z1 = self.freq_projector(self.encode_frequency_feature(x_aug1, freq_mask=freq_mask))
+        z2 = self.freq_projector(self.encode_frequency_feature(x_aug2, freq_mask=freq_mask))
+        return F.normalize(z1, dim=1), F.normalize(z2, dim=1)
+
+
+class TimeFrequencyBackbone(nn.Module, TimeFrequencyFeatureMixin):
+    def __init__(self, args):
+        super().__init__()
+        self.args = args
+        self.embed_dim = int(args.embed_dim)
+        self.projection_dim = int(args.projection_dim)
+        self.num_classes = int(args.num_classes)
+
+        self.time_tokenizer = ContinuousTimeTokenizer(args)
+        self.freq_tokenizer = FrequencyBinTokenizer(args)
+        time_layers = int(getattr(args, "time_transformer_layers", args.depth))
+        freq_layers = int(getattr(args, "freq_transformer_layers", args.depth))
+        self.time_encoder = _make_transformer_encoder(
+            self.embed_dim,
+            int(args.heads),
+            time_layers,
+            float(args.dropout),
+        )
+        self.freq_encoder = _make_transformer_encoder(
+            self.embed_dim,
+            int(args.heads),
+            freq_layers,
+            float(args.dropout),
+        )
+        self.time_projector = _make_projector(self.embed_dim, self.projection_dim)
+        self.freq_projector = _make_projector(self.embed_dim, self.projection_dim)
+        self.head = _make_dual_classifier(
+            self.embed_dim,
+            self.num_classes,
+            float(args.dropout),
+        )
+
+    def _unpack(self, batch):
+        if not isinstance(batch, dict):
+            raise TypeError("timefreq expects a dict batch from pad_timefreq_collate")
+        return (
+            batch["time_x"],
+            batch.get("time_mask"),
+            batch["freq_x"],
+            batch.get("freq_mask"),
+        )
+
+    def forward(self, batch):
+        time_x, time_mask, freq_x, freq_mask = self._unpack(batch)
+        time_feature = self.encode_time_feature(time_x, time_mask=time_mask)
+        freq_feature = self.encode_frequency_feature(freq_x, freq_mask=freq_mask)
+        return torch.cat([time_feature, freq_feature], dim=1)
+
+    def predict(self, features):
+        if self.head is None:
+            return features
+        return self.head(features)
+
+    def classify(self, batch):
+        return self.predict(self.forward(batch))
+
+    def cl_pretrain(self, batch):
+        time_x, time_mask, freq_x, freq_mask = self._unpack(batch)
+        time_feature = self.encode_time_feature(time_x, time_mask=time_mask)
+        freq_feature = self.encode_frequency_feature(freq_x, freq_mask=freq_mask)
+        z_time = self.time_projector(time_feature)
+        z_freq = self.freq_projector(freq_feature)
+        return F.normalize(z_time, dim=1), F.normalize(z_freq, dim=1)

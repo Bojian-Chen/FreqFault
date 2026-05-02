@@ -1,0 +1,41 @@
+def safe_tag(value):
+    text = str(value)
+    safe_chars = []
+    for char in text:
+        if char.isalnum() or char in ["-", "_", "."]:
+            safe_chars.append(char)
+        else:
+            safe_chars.append("-")
+    return "".join(safe_chars).strip("-") or "none"
+
+
+def run_core_lines(args):
+    lines = [
+        "stage: %s" % args.stage,
+        "model_arch: %s" % args.model_arch,
+        "model_size: %s" % args.model_size,
+        "pretrain_method: %s" % args.pretrain_method,
+        "precision: %s" % args.precision,
+        "pretrain_batch_size: %d" % args.pretrain_batch_size,
+        "finetune_batch_size: %d" % args.finetune_batch_size,
+        "projection_dim: %d" % args.projection_dim,
+        "window_seconds: %.8g" % args.window_seconds,
+    ]
+    if args.model_arch in ["time_only", "timefreq"]:
+        lines.append("time_patch_seconds: %.8g" % args.time_patch_seconds)
+        lines.append("time_transformer_layers: %d" % args.time_transformer_layers)
+    if args.model_arch in ["freq_only", "timefreq"]:
+        lines.append("max_freq_bins: %d" % args.max_freq_bins)
+        lines.append("freq_transformer_layers: %d" % args.freq_transformer_layers)
+    if args.model_arch == "unifault":
+        lines.append("target_seq_len_unifault: %d" % args.target_seq_len_unifault)
+    return lines
+
+
+def write_run_info(args, path, extra_lines=None):
+    lines = run_core_lines(args)
+    if extra_lines:
+        lines.extend(extra_lines)
+    with open(path, "w", encoding="utf-8") as file:
+        file.write("\n".join(lines))
+        file.write("\n")

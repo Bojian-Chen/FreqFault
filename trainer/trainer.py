@@ -1,4 +1,5 @@
 import datetime
+import functools
 import os
 
 import torch
@@ -13,10 +14,13 @@ from utils.data_loader import compute_dataset_stats
 from utils.data_loader import build_transform
 from utils.data_loader import dataset_entries
 from utils.data_loader import pad_frequency_collate
+from utils.data_loader import pad_time_collate
 from utils.data_loader import pad_timefreq_collate
 from utils.data_loader import infer_num_classes_from_file
 from utils.data_loader import inspect_data_file
 from utils.precision import precision_summary
+from utils.run_logging import safe_tag
+from utils.run_logging import write_run_info
 from utils.seed import set_seed
 
 
@@ -47,29 +51,40 @@ SPLIT_NAMES = ("train", "val", "test")
 def apply_model_config(args):
     config = MODEL_CONFIGS[args.model_size]
     for key, value in config.items():
+        if key == "projection_dim" and int(getattr(args, key, 0)) > 0:
+            continue
         setattr(args, key, value)
 
 
 def configure_model_arch(args):
-    if args.model_arch == "freq_moe":
-        args.input_domain = "fft_mag"
+    if args.pretrain_method == "contrastive" and args.projection_dim <= 0:
+        raise ValueError("projection_dim must be > 0 for contrastive pretraining")
+    if args.model_arch == "time_only":
+        args.input_domain = "time_masked"
         if args.pretrain_method == "mae":
-            raise ValueError("freq_moe does not support MAE pretraining in this first version")
-    elif args.model_arch == "timefreq_moe":
-        args.input_domain = "timefreq"
-        if args.pretrain_method == "mae":
-            raise ValueError("timefreq_moe does not support MAE pretraining")
+            raise ValueError("%s does not support MAE pretraining" % args.model_arch)
         if args.time_patch_seconds <= 0:
-            raise ValueError("time_patch_seconds must be > 0 for timefreq_moe")
-    if args.model_arch in ["freq_moe", "timefreq_moe"]:
+            raise ValueError("time_patch_seconds must be > 0 for %s" % args.model_arch)
         if args.window_seconds <= 0:
             raise ValueError("window_seconds must be > 0 for %s" % args.model_arch)
-        if args.num_experts <= 0:
-            raise ValueError("num_experts must be > 0 for %s" % args.model_arch)
-        if args.expert_overlap_ratio < 0:
-            raise ValueError("expert_overlap_ratio must be >= 0")
-    else:
+    elif args.model_arch == "freq_only":
+        args.input_domain = "fft_mag"
+        if args.pretrain_method == "mae":
+            raise ValueError("%s does not support MAE pretraining" % args.model_arch)
+        if args.window_seconds <= 0:
+            raise ValueError("window_seconds must be > 0 for %s" % args.model_arch)
+    elif args.model_arch == "timefreq":
+        args.input_domain = "timefreq"
+        if args.pretrain_method == "mae":
+            raise ValueError("%s does not support MAE pretraining" % args.model_arch)
+        if args.time_patch_seconds <= 0:
+            raise ValueError("time_patch_seconds must be > 0 for %s" % args.model_arch)
+        if args.window_seconds <= 0:
+            raise ValueError("window_seconds must be > 0 for %s" % args.model_arch)
+    elif args.model_arch == "unifault":
         args.input_domain = "time"
+    else:
+        raise ValueError("Unsupported model_arch: %s" % args.model_arch)
 
 
 def select_device(device_name):
@@ -241,7 +256,7 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
     dataset_stats = compute_dataset_stats(
         split_paths_map.get("train", []),
         data_normalize=args.data_normalize,
-        target_seq_len=args.target_seq_len,
+        target_seq_len=args.target_seq_len_unifault,
         input_domain=args.input_domain,
     )
 
@@ -268,14 +283,22 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
             scale_std=args.scale_std,
             shift_ratio=args.shift_ratio,
             augment_probability=args.augment_probability,
-            target_seq_len=args.target_seq_len,
+            target_seq_len=args.target_seq_len_unifault,
             dataset_stats=dataset_stats,
             input_domain=args.input_domain,
         )
         if args.input_domain == "fft_mag":
-            collate_fn = pad_frequency_collate
+            collate_fn = functools.partial(
+                pad_frequency_collate,
+                max_freq_bins=args.max_freq_bins,
+            )
+        elif args.input_domain == "time_masked":
+            collate_fn = pad_time_collate
         elif args.input_domain == "timefreq":
-            collate_fn = pad_timefreq_collate
+            collate_fn = functools.partial(
+                pad_timefreq_collate,
+                max_freq_bins=args.max_freq_bins,
+            )
         else:
             collate_fn = None
         dataloaders[split] = build_file_dataloader(
@@ -308,8 +331,11 @@ def infer_num_classes(dataset):
 def infer_data_shape(args, train_loader, infer_labels=True):
     x, _ = train_loader.dataset[0]
     if isinstance(x, dict):
-        args.num_channels = int(x["time_x"].shape[0])
-        args.seq_len = int(x["time_x"].shape[-1])
+        shape_source = x.get("time_x", x.get("freq_x"))
+        if shape_source is None:
+            raise ValueError("Dict sample must contain time_x or freq_x")
+        args.num_channels = int(shape_source.shape[0])
+        args.seq_len = int(shape_source.shape[-1])
     else:
         args.num_channels = int(x.shape[0])
         args.seq_len = int(x.shape[-1])
@@ -351,17 +377,40 @@ def make_run_dirs(args, pretrain_data_ids, finetune_data_ids):
             _data_tag(finetune_data_ids),
         )
 
-    run_name = "%s_%s_%s_%s" % (
+    detail_tags = []
+    if args.model_arch in ["time_only", "timefreq"]:
+        detail_tags.append("tp%s" % safe_tag("%g" % args.time_patch_seconds))
+    if args.model_arch in ["freq_only", "timefreq"]:
+        detail_tags.append("fb%d" % args.max_freq_bins)
+    if args.model_arch == "unifault":
+        detail_tags.append("len%d" % args.target_seq_len_unifault)
+    detail_tag = "_".join(detail_tags) if detail_tags else "default"
+
+    run_name = "%s_%s_%s_%s_%s_%s" % (
         args.stage,
+        args.model_arch,
         args.model_size,
+        detail_tag,
         data_tag,
         timestamp,
     )
-    args.run_dir = os.path.join(args.output_dir, run_name)
+    args.run_name = run_name
+    args.arch_output_dir = os.path.join(args.output_dir, args.model_arch)
+    args.run_dir = os.path.join(args.arch_output_dir, run_name)
     args.pretrain_dir = os.path.join(args.run_dir, "pretrain")
     args.finetune_dir = os.path.join(args.run_dir, "finetune")
     os.makedirs(args.pretrain_dir, exist_ok=True)
     os.makedirs(args.finetune_dir, exist_ok=True)
+    write_run_info(
+        args,
+        os.path.join(args.run_dir, "run_info.txt"),
+        extra_lines=[
+            "run_name: %s" % run_name,
+            "arch_output_dir: %s" % args.arch_output_dir,
+            "pretrain_data_ids: %s" % _format_data_ids(pretrain_data_ids),
+            "finetune_data_ids: %s" % _format_data_ids(finetune_data_ids),
+        ],
+    )
 
 
 def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
@@ -375,9 +424,9 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
     print("  Data ids: %s" % _format_data_ids(data_ids))
     print("  Splits: %s" % ", ".join(sorted(dataloaders.keys())))
     print(
-        "  Input: domain=%s channels=%d seq_len=%d patch_size=%d num_classes=%s"
+        "  Input: arch=%s channels=%d seq_len=%d patch_size=%d num_classes=%s"
         % (
-            args.input_domain,
+            args.model_arch,
             args.num_channels,
             args.seq_len,
             args.patch_size,
@@ -395,22 +444,18 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
             args.projection_dim,
         )
     )
-    if args.model_arch in ["freq_moe", "timefreq_moe"]:
-        print(
-            "  Frequency MoE: experts=%d expert_encoder=%s relation=%s pos_encoding=%s overlap=%.2f"
-            % (
-                args.num_experts,
-                args.expert_encoder,
-                args.expert_relation,
-                args.freq_pos_encoding,
-                args.expert_overlap_ratio,
+    if args.model_arch in ["time_only", "freq_only", "timefreq"]:
+        if args.model_arch in ["time_only", "timefreq"]:
+            print(
+                "  Time branch: time_patch_seconds=%.6f layers=%d"
+                % (args.time_patch_seconds, args.time_transformer_layers)
             )
-        )
-    if args.model_arch == "timefreq_moe":
-        print(
-            "  Time-frequency: time_patch_seconds=%.6f transformer_layers=%d"
-            % (args.time_patch_seconds, args.timefreq_transformer_layers)
-        )
+        if args.model_arch in ["freq_only", "timefreq"]:
+            print(
+                "  Frequency branch: layers=%d drop_dc=True max_freq_bins=%d"
+                % (args.freq_transformer_layers, args.max_freq_bins)
+            )
+        print("  Ablation mode: %s" % args.model_arch)
     print(
         "  Data transform: data_normalize=%s augment_methods=%s"
         % (
@@ -433,7 +478,7 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
     if role == "Fine-tuning":
         init_text = init_checkpoint if init_checkpoint else "random initialization"
         print("  Init: %s" % init_text)
-    print("  Target seq len: %s" % args.target_seq_len)
+    print("  UniFault target seq len: %s" % args.target_seq_len_unifault)
     print("  Output: %s" % args.run_dir)
 
 
@@ -487,6 +532,7 @@ def save_run_args(args):
         args_yaml_path,
         exclude=[
             "run_dir",
+            "arch_output_dir",
             "pretrain_dir",
             "finetune_dir",
             "seq_len",
@@ -495,6 +541,7 @@ def save_run_args(args):
             "embed_dim",
             "heads",
             "depth",
+            "input_domain",
         ],
     )
     print("Saved args: %s" % args_yaml_path)

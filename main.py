@@ -19,7 +19,7 @@ def build_parser():
     parser.add_argument(
         "--stage",
         choices=["pretrain", "finetune", "all"],
-        default="all",
+        default="finetune",
     )
 
     # Data paths and dataset selection.
@@ -49,28 +49,22 @@ def build_parser():
     parser.add_argument(
         "--finetune_data_ids",
         nargs="*",
-        default=['PU'],
+        default=['SEU'],
         help="Dataset folders under finetune_data_dir. Empty means auto-detect all.",
     )
     parser.add_argument(
-        "--target_seq_len",
+        "--target_seq_len_unifault",
         type=int,
         default=1024,
-        help="Resample every sample to this length. Use 0 to keep original length.",
+        help="UniFault-only resample length. Use 0 to keep original length.",
     )
 
     # Backbone model configuration.
     parser.add_argument(
         "--model_arch",
-        choices=["unifault", "freq_moe", "timefreq_moe"],
-        default="timefreq_moe",
+        choices=["unifault", "time_only", "freq_only", "timefreq"],
+        default="freq_only",
         help="Backbone architecture. unifault preserves the original time-domain path.",
-    )
-    parser.add_argument(
-        "--input_domain",
-        choices=["time", "fft_mag", "timefreq"],
-        default="time",
-        help="Input representation. freq_moe/timefreq_moe set this automatically.",
     )
     parser.add_argument(
         "--model_size",
@@ -79,33 +73,23 @@ def build_parser():
     )
     parser.add_argument("--patch_size", type=int, default=64)
     parser.add_argument("--dropout", type=float, default=0.1)
-    parser.add_argument("--window_seconds", type=float, default=0.1)
-    parser.add_argument("--num_experts", type=int, default=4)
-    parser.add_argument("--expert_overlap_ratio", type=float, default=0.25)
     parser.add_argument(
-        "--expert_encoder",
-        choices=["pool_mlp", "transformer"],
-        default="pool_mlp",
-        help="Per-band expert encoder. pool_mlp is the lightweight default.",
-    )
-    parser.add_argument(
-        "--expert_relation",
-        choices=["expert_attention", "global_attention", "graph_attention", "none"],
-        default="expert_attention",
-    )
-    parser.add_argument(
-        "--freq_pos_encoding",
-        choices=["none", "linear_sincos", "log_sincos"],
-        default="log_sincos",
-    )
-    parser.add_argument("--time_patch_seconds", type=float, default=0.005)
-    parser.add_argument(
-        "--time_token_conv_dim",
+        "--projection_dim",
         type=int,
         default=0,
-        help="PhysicalTimeTokenizer conv width. Use 0 to match embed_dim.",
+        help="Contrastive projection dimension. Use 0 for the model-size default.",
     )
-    parser.add_argument("--timefreq_transformer_layers", type=int, default=1)
+    parser.add_argument("--window_seconds", type=float, default=0.1)
+    parser.add_argument("--time_patch_seconds", type=float, default=0.005)
+    parser.add_argument(
+        "--max_freq_bins",
+        type=int,
+        default=600,
+        help="Use the first N non-DC FFT bins. Use 0 to keep all non-DC bins in each batch.",
+    )
+    parser.add_argument("--freq_bin_dropout", type=float, default=0.05)
+    parser.add_argument("--time_transformer_layers", type=int, default=4)
+    parser.add_argument("--freq_transformer_layers", type=int, default=4)
 
     # Pretraining objective.
     parser.add_argument(
@@ -122,7 +106,7 @@ def build_parser():
     parser.add_argument("--decoder_heads", type=int, default=4)
 
     # Optimization and dataloader settings.
-    parser.add_argument("--pretrain_batch_size", type=int, default=512)
+    parser.add_argument("--pretrain_batch_size", type=int, default=256)
     parser.add_argument("--finetune_batch_size", type=int, default=64)
     parser.add_argument("--pretrain_epochs", type=int, default=5)
     parser.add_argument("--finetune_epochs", type=int, default=200)
@@ -183,7 +167,7 @@ def build_parser():
 
     # Checkpoint, output, and runtime settings.
     parser.add_argument("--pretrained_path", type=str, 
-                        # default="log/all_small_pre_CWRU-FEMTO-HITSM_self_built-HITSM_SpectraQuest-KAIST1-KAIST2-KAIST3-MFPT-TORINO_FD-UO-XJTUSY-mixed_ft_IMS_FD_20260425_202423/finetune/best_finetune.pt"
+                        # default="log/TPFFT/all_tiny_pre_CWRU_12k-CWRU_48k-DIRG-XJTU-SEU-HUST24-FEMTO_ft_PU_20260502_175122/pretrain/best_pretrain.pt"
                         default=""
                         )
     parser.add_argument("--output_dir", type=str, default="log/TPFFT")
@@ -225,6 +209,8 @@ def parse_args():
         if "batch_size" in config:
             config.setdefault("pretrain_batch_size", config["batch_size"])
             config.setdefault("finetune_batch_size", config["batch_size"])
+        if "target_seq_len" in config and "target_seq_len_unifault" not in config:
+            config["target_seq_len_unifault"] = config["target_seq_len"]
         valid_dests = {
             action.dest
             for action in parser._actions
