@@ -35,15 +35,23 @@ python main.py \
 --model_arch freq_only
 ```
 
-多卡训练使用 `torchrun` 启动，`--pretrain_batch_size` 和
-`--finetune_batch_size` 按全局 batch size 理解，代码会自动拆到每张卡：
+多卡训练可以直接用 `--devices` 控制，`--pretrain_batch_size` 和
+`--finetune_batch_size` 按全局 batch size 理解，代码会自动拆到每张卡。
+例如使用 GPU 0 和 1：
 
 ```bash
-torchrun --nproc_per_node=4 main.py \
+python main.py \
   --stage all \
   --model_arch time_only \
+  --devices 0,1 \
   --pretrain_batch_size 512 \
   --finetune_batch_size 128
+```
+
+单卡指定 GPU 1：
+
+```bash
+python main.py --model_arch time_only --devices 1
 ```
 
 ## 关键参数

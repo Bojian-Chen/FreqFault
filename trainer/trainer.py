@@ -549,6 +549,7 @@ def save_run_args(args):
             "heads",
             "depth",
             "input_domain",
+            "_device_ids",
         ],
     )
     print("Saved args: %s" % args_yaml_path)

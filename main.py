@@ -1,4 +1,7 @@
 import argparse
+import os
+
+import torch.multiprocessing as mp
 
 from trainer.trainer import run
 from utils.config import load_yaml_config
@@ -174,6 +177,17 @@ def build_parser():
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", type=str, default="auto")
     parser.add_argument(
+        "--devices",
+        type=str,
+        default="",
+        help=(
+            "Comma-separated CUDA device ids. Use one id for single GPU, "
+            "or multiple ids to launch single-node DDP, e.g. 0,1."
+        ),
+    )
+    parser.add_argument("--master_addr", type=str, default="127.0.0.1")
+    parser.add_argument("--master_port", type=int, default=29500)
+    parser.add_argument(
         "--precision",
         choices=["fp32", "fp16", "bf16"],
         default="fp32",
@@ -225,5 +239,47 @@ def parse_args():
     return parser.parse_args()
 
 
+def _parse_devices(devices):
+    if not devices:
+        return []
+    return [device.strip() for device in devices.split(",") if device.strip()]
+
+
+def _ddp_worker(local_rank, args):
+    world_size = len(args._device_ids)
+    os.environ["LOCAL_RANK"] = str(local_rank)
+    os.environ["RANK"] = str(local_rank)
+    os.environ["WORLD_SIZE"] = str(world_size)
+    os.environ.setdefault("MASTER_ADDR", args.master_addr)
+    os.environ.setdefault("MASTER_PORT", str(args.master_port))
+    run(args)
+
+
+def launch_or_run(args):
+    device_ids = _parse_devices(args.devices)
+
+    if "WORLD_SIZE" in os.environ and int(os.environ.get("WORLD_SIZE", "1")) > 1:
+        run(args)
+        return
+
+    if len(device_ids) == 0:
+        run(args)
+        return
+
+    os.environ["CUDA_VISIBLE_DEVICES"] = ",".join(device_ids)
+    if len(device_ids) == 1:
+        args.device = "cuda:0"
+        run(args)
+        return
+
+    args._device_ids = device_ids
+    mp.spawn(
+        _ddp_worker,
+        args=(args,),
+        nprocs=len(device_ids),
+        join=True,
+    )
+
+
 if __name__ == "__main__":
-    run(parse_args())
+    launch_or_run(parse_args())

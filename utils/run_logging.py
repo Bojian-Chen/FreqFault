@@ -14,6 +14,7 @@ def run_core_lines(args):
         "stage: %s" % args.stage,
         "model_arch: %s" % args.model_arch,
         "model_size: %s" % args.model_size,
+        "devices: %s" % (getattr(args, "devices", "") or getattr(args, "device", "auto")),
         "distributed: %s" % bool(getattr(args, "distributed", False)),
         "world_size: %d" % int(getattr(args, "world_size", 1)),
         "pretrain_method: %s" % args.pretrain_method,
