@@ -55,12 +55,12 @@ def _save_finetune_result(path, args, best_val_f1, best_path, test_metrics):
 def _batch_to_xy(batch, device):
     freq_mask = None
     if isinstance(batch, dict):
-        if "time_x" in batch or "freq_x" in batch:
+        if "time_x" in batch or "freq_x" in batch or "stft_x" in batch:
             moved = {}
             for key, value in batch.items():
                 if not torch.is_tensor(value):
                     moved[key] = value
-                elif key in ["time_x", "freq_x"]:
+                elif key in ["time_x", "freq_x", "stft_x", "stft_freqs"]:
                     moved[key] = value.float().to(device)
                 else:
                     moved[key] = value.to(device)
@@ -124,7 +124,7 @@ def _effective_steps(loader, limit):
 
 def _freeze_pretraining_projectors(model):
     frozen = 0
-    for module_name in ["time_projector", "freq_projector"]:
+    for module_name in ["time_projector", "freq_projector", "stft_projector"]:
         module = getattr(model, module_name, None)
         if module is None:
             continue

@@ -52,12 +52,12 @@ def _batch_to_x(batch, device):
     if isinstance(batch, (list, tuple)):
         x = batch[0]
     elif isinstance(batch, dict):
-        if "time_x" in batch or "freq_x" in batch:
+        if "time_x" in batch or "freq_x" in batch or "stft_x" in batch:
             moved = {}
             for key, value in batch.items():
                 if not torch.is_tensor(value):
                     moved[key] = value
-                elif key in ["time_x", "freq_x"]:
+                elif key in ["time_x", "freq_x", "stft_x", "stft_freqs"]:
                     moved[key] = value.float().to(device)
                 else:
                     moved[key] = value.to(device)
@@ -161,12 +161,12 @@ def train_pretraining(args, train_loader, val_loader, device):
 
     if (
         args.pretrain_method == "mae" and
-        getattr(args, "model_arch", "unifault") in ["time_only", "freq_only", "timefreq"]
+        getattr(args, "model_arch", "unifault") in ["time_only", "freq_only", "timefreq", "stft_vit"]
     ):
         raise ValueError("%s does not support MAE pretraining" % args.model_arch)
 
     if args.pretrain_method == "contrastive":
-        if getattr(args, "model_arch", "unifault") in ["time_only", "freq_only", "timefreq"]:
+        if getattr(args, "model_arch", "unifault") in ["time_only", "freq_only", "timefreq", "stft_vit"]:
             pretrain_num_classes = 0
         else:
             pretrain_num_classes = args.projection_dim

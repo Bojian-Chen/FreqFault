@@ -46,14 +46,14 @@ def build_parser():
         # default=['CWRU', 'FEMTO', 'HITSM_self_built', 'HITSM_SpectraQuest', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'PU', 'TORINO_FD', 'UO', 'XJTUSY','mixed'],
         # default=['CWRU', 'FEMTO', 'HITSM_self_built', 'HITSM_SpectraQuest', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'PU', 'TORINO_FD', 'UO', 'XJTUSY'],
         # default=['CWRU_12k','CWRU_48K', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23', 'JNU','FEMTO','SEU','HUST24'],
-        default=['CWRU_12k','CWRU_48k', 'DIRG', 'XJTU','SEU', 'HUST24', 'FEMTO'],
-        # default  = ['CWRU_12k','CWRU_48K', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23','FEMTO','HUST24'],
+        # default=['CWRU_12k','CWRU_48k', 'DIRG', 'XJTU','SEU', 'HUST24', 'FEMTO'],
+        default  = ['CWRU_12k','CWRU_48K', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23','FEMTO','HUST24'],
         help="Dataset folders under pretrain_data_dir. Empty means auto-detect all.",
     )
     parser.add_argument(
         "--finetune_data_ids",
         nargs="*",
-        default=['SEU'],
+        default=['PU'],
         help="Dataset folders under finetune_data_dir. Empty means auto-detect all.",
     )
     parser.add_argument(
@@ -66,7 +66,7 @@ def build_parser():
     # Backbone model configuration.
     parser.add_argument(
         "--model_arch",
-        choices=["unifault", "time_only", "freq_only", "timefreq"],
+        choices=["unifault", "time_only", "freq_only", "timefreq", "stft_vit"],
         default="timefreq",
         help="Backbone architecture. unifault preserves the original time-domain path.",
     )
@@ -94,6 +94,18 @@ def build_parser():
     parser.add_argument("--freq_bin_dropout", type=float, default=0.05)
     parser.add_argument("--time_transformer_layers", type=int, default=4)
     parser.add_argument("--freq_transformer_layers", type=int, default=4)
+    parser.add_argument("--stft_window_seconds", type=float, default=0.01)
+    parser.add_argument("--stft_stride_seconds", type=float, default=0.005)
+    parser.add_argument(
+        "--stft_band_edges_hz",
+        type=str,
+        default="0,1000,2000,4000,8000,12000",
+        help="Comma-separated fixed STFT band edges in Hz.",
+    )
+    parser.add_argument("--stft_patch_freq_bins", type=int, default=4)
+    parser.add_argument("--stft_patch_time_frames", type=int, default=2)
+    parser.add_argument("--stft_cls_tokens", type=int, default=1)
+    parser.add_argument("--stft_transformer_layers", type=int, default=4)
 
     # Pretraining objective.
     parser.add_argument(
@@ -115,7 +127,7 @@ def build_parser():
     parser.add_argument(
         "--eval_batch_size",
         type=int,
-        default=0,
+        default=512,
         help=(
             "Batch size for fine-tuning val/test. Use 0 to reuse "
             "finetune_batch_size."

@@ -31,6 +31,14 @@ def run_core_lines(args):
     if args.model_arch in ["freq_only", "timefreq"]:
         lines.append("max_freq_bins: %d" % args.max_freq_bins)
         lines.append("freq_transformer_layers: %d" % args.freq_transformer_layers)
+    if args.model_arch == "stft_vit":
+        lines.append("stft_window_seconds: %.8g" % args.stft_window_seconds)
+        lines.append("stft_stride_seconds: %.8g" % args.stft_stride_seconds)
+        lines.append("stft_band_edges_hz: %s" % args.stft_band_edges_hz)
+        lines.append("stft_patch_freq_bins: %d" % args.stft_patch_freq_bins)
+        lines.append("stft_patch_time_frames: %d" % args.stft_patch_time_frames)
+        lines.append("stft_cls_tokens: %d" % args.stft_cls_tokens)
+        lines.append("stft_transformer_layers: %d" % args.stft_transformer_layers)
     if args.model_arch == "unifault":
         lines.append("target_seq_len_unifault: %d" % args.target_seq_len_unifault)
     return lines

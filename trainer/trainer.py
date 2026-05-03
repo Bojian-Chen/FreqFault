@@ -12,6 +12,7 @@ from utils.data_loader import compute_dataset_stats
 from utils.data_loader import build_transform
 from utils.data_loader import dataset_entries
 from utils.data_loader import pad_frequency_collate
+from utils.data_loader import pad_stft_collate
 from utils.data_loader import pad_time_collate
 from utils.data_loader import pad_timefreq_collate
 from utils.data_loader import infer_num_classes_from_file
@@ -87,6 +88,22 @@ def configure_model_arch(args):
             raise ValueError("time_patch_seconds must be > 0 for %s" % args.model_arch)
         if args.window_seconds <= 0:
             raise ValueError("window_seconds must be > 0 for %s" % args.model_arch)
+    elif args.model_arch == "stft_vit":
+        args.input_domain = "stft"
+        if args.pretrain_method == "mae":
+            raise ValueError("%s does not support MAE pretraining" % args.model_arch)
+        if args.window_seconds <= 0:
+            raise ValueError("window_seconds must be > 0 for %s" % args.model_arch)
+        if args.stft_window_seconds <= 0:
+            raise ValueError("stft_window_seconds must be > 0 for %s" % args.model_arch)
+        if args.stft_stride_seconds <= 0:
+            raise ValueError("stft_stride_seconds must be > 0 for %s" % args.model_arch)
+        if args.stft_patch_freq_bins <= 0:
+            raise ValueError("stft_patch_freq_bins must be > 0 for %s" % args.model_arch)
+        if args.stft_patch_time_frames <= 0:
+            raise ValueError("stft_patch_time_frames must be > 0 for %s" % args.model_arch)
+        if args.stft_cls_tokens <= 0:
+            raise ValueError("stft_cls_tokens must be > 0 for %s" % args.model_arch)
     elif args.model_arch == "unifault":
         args.input_domain = "time"
     else:
@@ -292,6 +309,10 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
             target_seq_len=args.target_seq_len_unifault,
             dataset_stats=dataset_stats,
             input_domain=args.input_domain,
+            window_seconds=args.window_seconds,
+            stft_window_seconds=args.stft_window_seconds,
+            stft_stride_seconds=args.stft_stride_seconds,
+            stft_band_edges_hz=args.stft_band_edges_hz,
         )
         if args.input_domain == "fft_mag":
             collate_fn = functools.partial(
@@ -305,6 +326,8 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
                 pad_timefreq_collate,
                 max_freq_bins=args.max_freq_bins,
             )
+        elif args.input_domain == "stft":
+            collate_fn = pad_stft_collate
         else:
             collate_fn = None
         dataloaders[split] = build_file_dataloader(
@@ -339,10 +362,15 @@ def infer_data_shape(args, train_loader, infer_labels=True):
     x, _ = train_loader.dataset[0]
     if isinstance(x, dict):
         shape_source = x.get("time_x", x.get("freq_x"))
-        if shape_source is None:
-            raise ValueError("Dict sample must contain time_x or freq_x")
-        args.num_channels = int(shape_source.shape[0])
-        args.seq_len = int(shape_source.shape[-1])
+        if shape_source is not None:
+            args.num_channels = int(shape_source.shape[0])
+            args.seq_len = int(shape_source.shape[-1])
+        elif "stft_bands" in x:
+            first_band = x["stft_bands"][0]
+            args.num_channels = int(first_band.shape[0])
+            args.seq_len = int(x.get("raw_len", first_band.shape[-1]))
+        else:
+            raise ValueError("Dict sample must contain time_x, freq_x, or stft_bands")
     else:
         args.num_channels = int(x.shape[0])
         args.seq_len = int(x.shape[-1])
@@ -391,6 +419,10 @@ def make_run_dirs(args, pretrain_data_ids, finetune_data_ids):
         detail_tags.append("fb%d" % args.max_freq_bins)
     if args.model_arch == "unifault":
         detail_tags.append("len%d" % args.target_seq_len_unifault)
+    if args.model_arch == "stft_vit":
+        detail_tags.append("sw%s" % safe_tag("%g" % args.stft_window_seconds))
+        detail_tags.append("ss%s" % safe_tag("%g" % args.stft_stride_seconds))
+        detail_tags.append("sb%d" % max(0, len(str(args.stft_band_edges_hz).split(",")) - 1))
     detail_tag = "_".join(detail_tags) if detail_tags else "default"
 
     run_name = "%s_%s_%s_%s_%s_%s" % (
@@ -456,7 +488,7 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
             args.projection_dim,
         )
     )
-    if args.model_arch in ["time_only", "freq_only", "timefreq"]:
+    if args.model_arch in ["time_only", "freq_only", "timefreq", "stft_vit"]:
         if args.model_arch in ["time_only", "timefreq"]:
             print(
                 "  Time branch: time_patch_seconds=%.6f layers=%d"
@@ -466,6 +498,19 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
             print(
                 "  Frequency branch: layers=%d drop_dc=True max_freq_bins=%d"
                 % (args.freq_transformer_layers, args.max_freq_bins)
+            )
+        if args.model_arch == "stft_vit":
+            print(
+                "  STFT-ViT: window=%.6f stride=%.6f bands=%s patch=%dx%d cls=%d layers=%d"
+                % (
+                    args.stft_window_seconds,
+                    args.stft_stride_seconds,
+                    args.stft_band_edges_hz,
+                    args.stft_patch_freq_bins,
+                    args.stft_patch_time_frames,
+                    args.stft_cls_tokens,
+                    args.stft_transformer_layers,
+                )
             )
         print("  Ablation mode: %s" % args.model_arch)
     print(

@@ -2,6 +2,7 @@ import copy
 
 from model.mae import MaskedAutoencoderTimeSeries
 from model.model_unifault import Transformer_bkbone
+from model.stft_vit import STFTViTBackbone
 from model.time_frequency import FrequencyOnlyBackbone
 from model.time_frequency import TimeFrequencyBackbone
 from model.time_frequency import TimeOnlyBackbone
@@ -26,6 +27,11 @@ def build_model(args, num_classes=None, for_pretraining=False):
         if for_pretraining and model_args.pretrain_method == "mae":
             raise ValueError("timefreq does not support MAE pretraining")
         return TimeFrequencyBackbone(model_args)
+
+    if getattr(model_args, "model_arch", "unifault") == "stft_vit":
+        if for_pretraining and model_args.pretrain_method == "mae":
+            raise ValueError("stft_vit does not support MAE pretraining")
+        return STFTViTBackbone(model_args)
 
     if getattr(model_args, "model_arch", "unifault") == "unifault":
         if for_pretraining and model_args.pretrain_method == "mae":

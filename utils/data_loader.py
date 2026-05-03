@@ -80,6 +80,111 @@ class TimeFrequencyPair:
         }
 
 
+def parse_float_list(value):
+    if isinstance(value, (list, tuple)):
+        return [float(item) for item in value]
+    return [
+        float(item.strip())
+        for item in str(value).split(",")
+        if item.strip()
+    ]
+
+
+class STFTSpectrogram:
+    def __init__(self, window_seconds=0.1, stft_window_seconds=0.01,
+                 stft_stride_seconds=0.005, band_edges_hz=None,
+                 time_normalize=None):
+        self.window_seconds = float(window_seconds)
+        self.stft_window_seconds = float(stft_window_seconds)
+        self.stft_stride_seconds = float(stft_stride_seconds)
+        self.band_edges_hz = parse_float_list(
+            band_edges_hz or "0,1000,2000,4000,8000,12000"
+        )
+        self.time_normalize = time_normalize
+
+        if self.window_seconds <= 0:
+            raise ValueError("window_seconds must be > 0")
+        if self.stft_window_seconds <= 0:
+            raise ValueError("stft_window_seconds must be > 0")
+        if self.stft_stride_seconds <= 0:
+            raise ValueError("stft_stride_seconds must be > 0")
+        if len(self.band_edges_hz) < 2:
+            raise ValueError("stft_band_edges_hz must contain at least two values")
+        if any(self.band_edges_hz[i] >= self.band_edges_hz[i + 1]
+               for i in range(len(self.band_edges_hz) - 1)):
+            raise ValueError("stft_band_edges_hz must be strictly increasing")
+
+        self.target_frames = max(
+            1,
+            int(
+                (self.window_seconds - self.stft_window_seconds)
+                / self.stft_stride_seconds
+            ) + 1,
+        )
+
+    def __call__(self, x):
+        if self.time_normalize is not None:
+            x = self.time_normalize(x)
+
+        valid_len = int(x.shape[-1])
+        if valid_len <= 1:
+            raise ValueError("STFT requires at least 2 time samples")
+
+        sample_rate = float(valid_len) / self.window_seconds
+        win_length = max(2, int(round(self.stft_window_seconds * sample_rate)))
+        hop_length = max(1, int(round(self.stft_stride_seconds * sample_rate)))
+        win_length = min(win_length, valid_len)
+        n_fft = win_length
+        window = torch.hann_window(win_length, device=x.device, dtype=x.dtype)
+
+        spec = torch.stft(
+            x.float(),
+            n_fft=n_fft,
+            hop_length=hop_length,
+            win_length=win_length,
+            window=window,
+            center=False,
+            return_complex=True,
+        ).abs()
+        spec = torch.log1p(spec).contiguous()
+
+        if spec.shape[-1] > self.target_frames:
+            spec = spec[..., :self.target_frames]
+        elif spec.shape[-1] < self.target_frames:
+            spec = F.pad(spec, (0, self.target_frames - spec.shape[-1]))
+
+        freqs = torch.arange(
+            spec.shape[-2],
+            device=x.device,
+            dtype=x.dtype,
+        ) * (sample_rate / float(n_fft))
+
+        bands = []
+        band_freqs = []
+        band_mask = []
+        for low_hz, high_hz in zip(self.band_edges_hz[:-1], self.band_edges_hz[1:]):
+            selected = (freqs >= float(low_hz)) & (freqs < float(high_hz))
+            if selected.any():
+                bands.append(spec[:, selected, :].contiguous())
+                band_freqs.append(freqs[selected].contiguous())
+                band_mask.append(True)
+            else:
+                bands.append(spec.new_zeros(spec.shape[0], 0, self.target_frames))
+                band_freqs.append(freqs.new_zeros(0))
+                band_mask.append(False)
+
+        return {
+            "stft_bands": bands,
+            "stft_freqs": band_freqs,
+            "stft_band_mask": torch.tensor(
+                band_mask,
+                device=x.device,
+                dtype=torch.bool,
+            ),
+            "raw_len": torch.tensor(valid_len, dtype=torch.long),
+        }
+
+
 class TimeSeriesAugment:
     def __init__(self, methods=None, jitter_std=0.01, scale_std=0.1,
                  shift_ratio=0.05, probability=0.5):
@@ -183,6 +288,8 @@ def build_base_transform(target_seq_len=0, input_domain="time"):
         transforms.append(ResampleLength(target_seq_len))
     elif input_domain == "time_masked":
         pass
+    elif input_domain == "stft":
+        pass
     else:
         raise ValueError("Unsupported input_domain: %s" % input_domain)
     return ComposeTransforms(transforms)
@@ -203,7 +310,10 @@ def _build_normalizer(data_normalize, dataset_stats=None):
 def build_transform(data_normalize="none", augment_methods=None,
                     jitter_std=0.01, scale_std=0.1, shift_ratio=0.05,
                     augment_probability=0.5, target_seq_len=0,
-                    dataset_stats=None, input_domain="time"):
+                    dataset_stats=None, input_domain="time",
+                    window_seconds=0.1, stft_window_seconds=0.01,
+                    stft_stride_seconds=0.005,
+                    stft_band_edges_hz="0,1000,2000,4000,8000,12000"):
     transforms = [ToChannelFirst()]
     methods = list(augment_methods or [])
     if methods:
@@ -223,11 +333,23 @@ def build_transform(data_normalize="none", augment_methods=None,
         ))
         return ComposeTransforms(transforms)
 
+    if input_domain == "stft":
+        transforms.append(STFTSpectrogram(
+            window_seconds=window_seconds,
+            stft_window_seconds=stft_window_seconds,
+            stft_stride_seconds=stft_stride_seconds,
+            band_edges_hz=stft_band_edges_hz,
+            time_normalize=_build_normalizer(data_normalize, dataset_stats),
+        ))
+        return ComposeTransforms(transforms)
+
     if input_domain == "fft_mag":
         transforms.append(FFTMagnitude())
     elif input_domain == "time":
         transforms.append(ResampleLength(target_seq_len))
     elif input_domain == "time_masked":
+        pass
+    elif input_domain == "stft":
         pass
     else:
         raise ValueError("Unsupported input_domain: %s" % input_domain)
@@ -835,6 +957,70 @@ def pad_timefreq_collate(batch, max_freq_bins=600):
         "time_mask": torch.stack(time_masks, dim=0),
         "freq_x": torch.stack(padded_freq_xs, dim=0),
         "freq_mask": torch.stack(freq_masks, dim=0),
+        "y": y,
+    }
+
+
+def pad_stft_collate(batch):
+    xs = [item[0] for item in batch]
+    ys = [item[1] for item in batch]
+
+    num_bands = len(xs[0]["stft_bands"])
+    num_channels = int(xs[0]["stft_bands"][0].shape[0])
+    num_frames = max(
+        int(band.shape[-1])
+        for x in xs
+        for band in x["stft_bands"]
+    )
+    max_band_bins = []
+    for band_id in range(num_bands):
+        max_len = max(int(x["stft_bands"][band_id].shape[-2]) for x in xs)
+        max_band_bins.append(max(1, max_len))
+    max_freq_bins = max(max_band_bins)
+
+    stft_xs = []
+    stft_bin_masks = []
+    stft_freqs = []
+    stft_band_masks = []
+    for x in xs:
+        sample_bands = []
+        sample_bin_masks = []
+        sample_freqs = []
+        for band_id in range(num_bands):
+            band = x["stft_bands"][band_id]
+            freqs = x["stft_freqs"][band_id]
+            valid_bins = int(band.shape[-2])
+
+            padded_band = band.new_zeros(num_channels, max_freq_bins, num_frames)
+            if valid_bins > 0:
+                padded_band[:, :valid_bins, :band.shape[-1]] = band
+            sample_bands.append(padded_band)
+
+            bin_mask = torch.zeros(max_freq_bins, dtype=torch.bool)
+            bin_mask[:valid_bins] = True
+            sample_bin_masks.append(bin_mask)
+
+            padded_freqs = freqs.new_zeros(max_freq_bins)
+            if valid_bins > 0:
+                padded_freqs[:valid_bins] = freqs
+            sample_freqs.append(padded_freqs)
+
+        stft_xs.append(torch.stack(sample_bands, dim=0))
+        stft_bin_masks.append(torch.stack(sample_bin_masks, dim=0))
+        stft_freqs.append(torch.stack(sample_freqs, dim=0))
+        stft_band_masks.append(x["stft_band_mask"].to(dtype=torch.bool))
+
+    y0 = ys[0]
+    if torch.is_tensor(y0):
+        y = torch.stack(ys, dim=0)
+    else:
+        y = torch.as_tensor(ys)
+
+    return {
+        "stft_x": torch.stack(stft_xs, dim=0),
+        "stft_bin_mask": torch.stack(stft_bin_masks, dim=0),
+        "stft_band_mask": torch.stack(stft_band_masks, dim=0),
+        "stft_freqs": torch.stack(stft_freqs, dim=0),
         "y": y,
     }
 
