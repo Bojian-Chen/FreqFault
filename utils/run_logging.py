@@ -18,18 +18,22 @@ def run_core_lines(args):
         "distributed: %s" % bool(getattr(args, "distributed", False)),
         "world_size: %d" % int(getattr(args, "world_size", 1)),
         "pretrain_method: %s" % args.pretrain_method,
+        "mae_mask_ratio: %.8g" % float(getattr(args, "mae_mask_ratio", 0.0)),
+        "mae_decoder_embed_dim: %d" % int(getattr(args, "mae_decoder_embed_dim", 0)),
+        "mae_decoder_depth: %d" % int(getattr(args, "mae_decoder_depth", 0)),
+        "mae_decoder_heads: %d" % int(getattr(args, "mae_decoder_heads", 0)),
         "precision: %s" % args.precision,
         "pretrain_batch_size: %d" % args.pretrain_batch_size,
         "finetune_batch_size: %d" % args.finetune_batch_size,
         "eval_batch_size: %d" % int(getattr(args, "eval_batch_size", 0)),
-        "projection_dim: %d" % args.projection_dim,
+        "contrastive_projection_dim: %d" % args.contrastive_projection_dim,
         "window_seconds: %.8g" % args.window_seconds,
     ]
     if args.model_arch in ["time_only", "timefreq"]:
         lines.append("time_patch_seconds: %.8g" % args.time_patch_seconds)
         lines.append("time_transformer_layers: %d" % args.time_transformer_layers)
     if args.model_arch in ["freq_only", "timefreq"]:
-        lines.append("max_freq_bins: %d" % args.max_freq_bins)
+        lines.append("freq_max_bins: %d" % args.freq_max_bins)
         lines.append("freq_transformer_layers: %d" % args.freq_transformer_layers)
     if args.model_arch == "stft_vit":
         lines.append("stft_window_seconds: %.8g" % args.stft_window_seconds)
@@ -40,7 +44,7 @@ def run_core_lines(args):
         lines.append("stft_cls_tokens: %d" % args.stft_cls_tokens)
         lines.append("stft_transformer_layers: %d" % args.stft_transformer_layers)
     if args.model_arch == "unifault":
-        lines.append("target_seq_len_unifault: %d" % args.target_seq_len_unifault)
+        lines.append("unifault_resample_len: %d" % args.unifault_resample_len)
     return lines
 
 

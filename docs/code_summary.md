@@ -66,7 +66,7 @@ stft_vit  -> input_domain=stft
 ```text
 unifault:
   ToChannelFirst
-  -> ResampleLength(target_seq_len_unifault)
+  -> ResampleLength(unifault_resample_len)
   -> normalization
   -> default collate
 
@@ -84,7 +84,7 @@ freq_only:
   -> normalization
   -> pad_frequency_collate
   -> drop DC bin
-  -> keep first max_freq_bins non-DC bins
+  -> keep first freq_max_bins non-DC bins
   -> freq_x/freq_mask/y
 
 timefreq:
@@ -111,7 +111,32 @@ True  = 原始有效数据
 False = padding
 ```
 
-## 4. 时域分支
+## 4. 通道处理策略
+
+当前实现按原始 UniFault 的迁移思路处理通道：
+
+```text
+pretrain:
+  预处理阶段已将每个通道拆成独立单通道样本
+  -> 模型内部按 num_channels=1 构建输入投影/patch 投影
+
+finetune:
+  多通道样本 [B, C, ...]
+  -> 展开为 [B*C, 1, ...]
+  -> 每个通道独立通过同一个 encoder
+  -> reshape 为 [B, C, D]
+  -> mean over channels
+  -> 样本级 feature [B, D]
+```
+
+`timefreq` 会分别对时域和频域分支执行上述通道 mean，再拼接
+`[time_feature, freq_feature]`。`stft_vit` 在 STFT 图上同样按通道展开后
+独立编码，再对通道 feature mean 融合。
+
+因此，单通道预训练 checkpoint 加载到多通道微调模型时，输入投影层 shape
+保持一致，可以匹配加载；分类头仍按微调类别重新初始化。
+
+## 5. 时域分支
 
 时域分支由 `ContinuousTimeTokenizer` 和 `time_encoder` 组成。
 
@@ -132,10 +157,11 @@ dt = window_seconds / valid_len
 
 ```text
 patch samples [segment_len, C]
--> Linear(C -> D)
+-> reshape channel samples to [B*C, 1, segment_len]
+-> Linear(1 -> D)
 -> patch 内真实相对时间 sin/cos 编码
 -> learnable RBF continuous kernel aggregation
--> patch token [D]
+-> per-channel patch token [D]
 ```
 
 patch token 再加序列位置编码，进入时域 Transformer：
@@ -144,13 +170,14 @@ patch token 再加序列位置编码，进入时域 Transformer：
 time_tokens [B, T, D]
 -> time_encoder
 -> masked mean
+-> channel mean
 -> time_feature [B, D]
 ```
 
 注意：时域 tokenizer 会构造点级中间张量，例如 `[B * T, patch_points, D]`。
 因此 `time_only` 预训练显存主要由时域 tokenizer 和两路增强 view 决定。
 
-## 5. 频域分支
+## 6. 频域分支
 
 频域分支由 `FrequencyBinTokenizer` 和 `freq_encoder` 组成。
 
@@ -158,27 +185,37 @@ time_tokens [B, T, D]
 
 ```text
 freq_x [B, C, F]
-F = max_freq_bins，或 max_freq_bins=0 时保留 batch 内全部非 DC bins
+F = freq_max_bins，或 freq_max_bins=0 时保留 batch 内全部非 DC bins
 ```
 
 每个 FFT bin 作为一个 token：
 
 ```text
 freq_x [B, C, F]
--> transpose [B, F, C]
--> Linear(C -> D)
+-> reshape channel samples to [B*C, 1, F]
+-> transpose [B*C, F, 1]
+-> Linear(1 -> D)
 -> log-frequency sin/cos position encoding
 -> freq_encoder
 -> masked mean
+-> channel mean
 -> freq_feature [B, D]
 ```
 
 频域 attention 的显存主要随 `B * heads * F * F` 增长，因此
-`--max_freq_bins` 是控制频域显存的重要参数。
+`--freq_max_bins` 是控制频域显存的重要参数。
 
-## 6. 预训练
+## 7. 预训练
 
-TPFFT 和 `stft_vit` 分支只支持 `contrastive` 预训练，不支持 MAE。
+`--pretrain_method` 控制预训练目标：
+
+```text
+contrastive: unifault/time_only/freq_only/timefreq/stft_vit
+mae:         unifault/time_only/freq_only/stft_vit
+```
+
+`timefreq` 保持跨模态 contrastive 预训练，不支持 MAE。选择
+`--model_arch timefreq --pretrain_method mae` 会直接报错。
 
 `time_only`：
 
@@ -212,10 +249,35 @@ stft_x -> STFT augmentation view2 -> band CLS feature -> stft_projector -> z2
 NTXentLoss(z1, z2)
 ```
 
+MAE 路径：
+
+```text
+unifault:
+  原 UniFault patch MAE，重建原始时序 patch
+
+time_only:
+  time_x/time_mask -> ContinuousTimeTokenizer -> time patch tokens
+  -> random mask valid time tokens
+  -> time_encoder visible tokens
+  -> MAE decoder reconstruct masked aggregated time tokens
+
+freq_only:
+  freq_x/freq_mask -> FrequencyBinTokenizer -> freq bin tokens
+  -> random mask valid non-DC bins
+  -> freq_encoder visible tokens
+  -> MAE decoder reconstruct masked raw channel amplitudes [C]
+
+stft_vit:
+  stft_x/masks -> per-band STFT patches
+  -> random mask valid patches in valid bands
+  -> per-band ViT encoder visible patches
+  -> MAE decoder reconstruct masked log-STFT patches
+```
+
 多卡 DDP 预训练时，`z1/z2` 或 `z_time/z_freq` 会跨卡 `all_gather`，
 因此 NT-Xent 的负样本来自全局 batch。
 
-## 7. 微调
+## 8. 微调
 
 微调时 projector 不参与分类，分类使用 projector 前的 encoder feature。
 
@@ -268,7 +330,7 @@ fine-tune 加载预训练 checkpoint 时，使用 `load_matching_weights()` 只�
 的参数。分类头通常新初始化。预训练 projector 会被冻结，避免 DDP 在微调阶段因
 unused parameters 报错。
 
-## 8. STFT-ViT
+## 9. STFT-ViT
 
 `stft_vit` 将原始时序按真实物理时间转换成 STFT 图。因为数据没有显式采样率字段，
 采样率由 `valid_len / window_seconds` 推断：
@@ -304,7 +366,7 @@ freq position = log1p(Hz) / log1p(max_band_edge_hz)
 
 每个频带加入固定数量 learnable CLS token，最终拼接所有频带 CLS token 作为样本特征。
 
-## 9. Trainer
+## 10. Trainer
 
 训练流程在 `trainer/trainer.py`：
 
@@ -337,7 +399,7 @@ finetune test  -> eval_batch_size if > 0 else finetune_batch_size
 
 DDP 下 fine-tune 的 loss、accuracy、macro-F1 会跨卡汇总。
 
-## 10. 日志与输出
+## 11. 日志与输出
 
 输出目录按 `model_arch` 分组：
 
@@ -354,10 +416,10 @@ run name 包含核心超参数：
 
 ```text
 time_only -> tp{time_patch_seconds}
-freq_only -> fb{max_freq_bins}
-timefreq  -> tp{time_patch_seconds}_fb{max_freq_bins}
+freq_only -> fb{freq_max_bins}
+timefreq  -> tp{time_patch_seconds}_fb{freq_max_bins}
 stft_vit  -> sw{stft_window_seconds}_ss{stft_stride_seconds}_sb{num_bands}
-unifault  -> len{target_seq_len_unifault}
+unifault  -> len{unifault_resample_len}
 ```
 
 示例：
@@ -379,23 +441,76 @@ finetune/best_finetune.pt
 finetune/final_result.txt
 ```
 
-## 11. 关键参数
+## 12. 关键参数
+
+按适用范围：
+
+```text
+通用:
+  --model_arch
+  --model_size
+  --window_seconds
+  --dropout
+
+UniFault only:
+  --unifault_resample_len
+  --unifault_patch_size
+
+time_only/timefreq:
+  --time_patch_seconds
+  --time_transformer_layers
+
+freq_only/timefreq:
+  --freq_max_bins
+  --freq_transformer_layers
+
+freq_only/stft_vit contrastive augmentation:
+  --freq_bin_dropout
+
+stft_vit only:
+  --stft_window_seconds
+  --stft_stride_seconds
+  --stft_band_edges_hz
+  --stft_patch_freq_bins
+  --stft_patch_time_frames
+  --stft_cls_tokens
+  --stft_transformer_layers
+
+contrastive only:
+  --contrastive_projection_dim
+  --contrastive_temperature
+
+mae only:
+  --mae_mask_ratio
+  --mae_decoder_embed_dim
+  --mae_decoder_depth
+  --mae_decoder_heads
+
+训练数据增强:
+  --augment_methods
+  --augment_jitter_std
+  --augment_scale_std
+  --augment_shift_ratio
+  --augment_probability
+```
 
 模型：
 
 ```text
 --model_arch {unifault,time_only,freq_only,timefreq,stft_vit}
 --model_size {tiny,small,base}
---projection_dim 0
+--contrastive_projection_dim 0
+--contrastive_temperature 0.07
 --window_seconds 0.1
---target_seq_len_unifault 1024
+--unifault_resample_len 1024
+--unifault_patch_size 64
 ```
 
 TPFFT：
 
 ```text
 --time_patch_seconds 0.005
---max_freq_bins 600
+--freq_max_bins 600
 --freq_bin_dropout 0.05
 --time_transformer_layers 4
 --freq_transformer_layers 4
@@ -422,6 +537,11 @@ STFT-ViT：
 --eval_batch_size 512
 --pretrain_epochs 5
 --finetune_epochs 200
+--pretrain_method {contrastive,mae}
+--mae_mask_ratio 0.5
+--mae_decoder_embed_dim 128
+--mae_decoder_depth 2
+--mae_decoder_heads 4
 --precision {fp32,fp16,bf16}
 ```
 
@@ -439,6 +559,10 @@ STFT-ViT：
 ```text
 --data_normalize {none,sample_zscore,sample_minmax,train_zscore,train_minmax}
 --augment_methods jitter scale shift
+--augment_jitter_std 0.01
+--augment_scale_std 0.1
+--augment_shift_ratio 0.05
+--augment_probability 0.5
 --num_workers 16
 ```
 

@@ -75,8 +75,8 @@ class Transformer_bkbone(nn.Module):
 
         self.patch_embed = PatchEmbed(
             seq_len=int(args.seq_len),
-            patch_size=int(args.patch_size),
-            stride=int(args.patch_size),
+            patch_size=int(args.unifault_patch_size),
+            stride=int(args.unifault_patch_size),
             embed_dim=self.embed_dim,
         )
 

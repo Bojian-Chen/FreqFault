@@ -101,7 +101,7 @@ def _run_epoch(args, model, loader, device, epoch, total_epochs,
                trainable_parameters=None):
     is_train = optimizer is not None
     model.train(is_train)
-    criterion = NTXentLoss(args.temperature)
+    criterion = NTXentLoss(args.contrastive_temperature)
     total_loss = 0.0
     total_batches = 0
     limit = args.limit_train_batches if is_train else args.limit_val_batches
@@ -159,17 +159,17 @@ def train_pretraining(args, train_loader, val_loader, device):
     if args.pretrain_epochs <= 0:
         return {"best_path": ""}
 
-    if (
-        args.pretrain_method == "mae" and
-        getattr(args, "model_arch", "unifault") in ["time_only", "freq_only", "timefreq", "stft_vit"]
-    ):
-        raise ValueError("%s does not support MAE pretraining" % args.model_arch)
+    if args.pretrain_method == "mae" and getattr(args, "model_arch", "unifault") == "timefreq":
+        raise ValueError(
+            "timefreq uses cross-modal contrastive pretraining; "
+            "use time_only/freq_only for MAE ablations."
+        )
 
     if args.pretrain_method == "contrastive":
         if getattr(args, "model_arch", "unifault") in ["time_only", "freq_only", "timefreq", "stft_vit"]:
             pretrain_num_classes = 0
         else:
-            pretrain_num_classes = args.projection_dim
+            pretrain_num_classes = args.contrastive_projection_dim
     else:
         pretrain_num_classes = args.num_classes
     model = build_model(

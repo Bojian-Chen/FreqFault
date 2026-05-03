@@ -11,12 +11,20 @@
 `model_arch` 会自动选择内部数据流，不需要手动设置输入域：
 
 ```text
-unifault  -> ResampleLength(target_seq_len_unifault)
+unifault  -> ResampleLength(unifault_resample_len)
 time_only -> time_x, time_mask, y
 freq_only -> freq_x, freq_mask, y
 timefreq  -> time_x, time_mask, freq_x, freq_mask, y
 stft_vit  -> stft_x, stft_bin_mask, stft_band_mask, stft_freqs, y
 ```
+
+通道处理遵循 UniFault 的预训练/微调思路：
+
+- 预训练数据默认已经在预处理阶段把通道拆成独立单通道样本。
+- 微调遇到多通道样本时，`time_only/freq_only/timefreq/stft_vit` 会把
+  `[B, C, ...]` 展开成 `[B*C, 1, ...]`，每个通道独立进入同一个单通道
+  encoder，然后把同一样本的 `C` 个通道特征做 mean 融合。
+- 这样单通道预训练 checkpoint 的输入投影层可以迁移到多通道微调。
 
 ## 基本用法
 
@@ -60,13 +68,65 @@ python main.py --model_arch time_only --devices 1
 
 ## 关键参数
 
+参数按适用范围命名：
+
+```text
+通用:
+  --model_arch
+  --model_size
+  --window_seconds
+  --dropout
+
+UniFault only:
+  --unifault_resample_len
+  --unifault_patch_size
+
+time_only/timefreq:
+  --time_patch_seconds
+  --time_transformer_layers
+
+freq_only/timefreq:
+  --freq_max_bins
+  --freq_transformer_layers
+
+freq_only/stft_vit contrastive augmentation:
+  --freq_bin_dropout
+
+stft_vit only:
+  --stft_window_seconds
+  --stft_stride_seconds
+  --stft_band_edges_hz
+  --stft_patch_freq_bins
+  --stft_patch_time_frames
+  --stft_cls_tokens
+  --stft_transformer_layers
+
+contrastive only:
+  --contrastive_projection_dim
+  --contrastive_temperature
+
+mae only:
+  --mae_mask_ratio
+  --mae_decoder_embed_dim
+  --mae_decoder_depth
+  --mae_decoder_heads
+
+train data augmentation:
+  --augment_methods
+  --augment_jitter_std
+  --augment_scale_std
+  --augment_shift_ratio
+  --augment_probability
+```
+
 ```text
 --model_arch {unifault,time_only,freq_only,timefreq,stft_vit}
 --model_size {tiny,small,base}
 --window_seconds 0.1
---target_seq_len_unifault 1024
+--unifault_resample_len 1024
+--unifault_patch_size 64
 --time_patch_seconds 0.005
---max_freq_bins 600
+--freq_max_bins 600
 --freq_bin_dropout 0.05
 --time_transformer_layers 4
 --freq_transformer_layers 4
@@ -77,11 +137,30 @@ python main.py --model_arch time_only --devices 1
 --stft_patch_time_frames 2
 --stft_cls_tokens 1
 --stft_transformer_layers 4
---projection_dim 64
+--pretrain_method {contrastive,mae}
+--mae_mask_ratio 0.5
+--mae_decoder_embed_dim 128
+--mae_decoder_depth 2
+--mae_decoder_heads 4
+--contrastive_projection_dim 64
+--contrastive_temperature 0.07
 ```
 
-`--projection_dim 0` 表示使用 `model_size` 对应的默认值。  
-`--max_freq_bins` 表示保留前 N 个非 DC FFT bins；0Hz/DC bin 总是丢弃。
+`--contrastive_projection_dim 0` 表示使用 `model_size` 对应的默认值。  
+`--freq_max_bins` 表示保留前 N 个非 DC FFT bins；0Hz/DC bin 总是丢弃。
+
+## 预训练方法
+
+```text
+contrastive:
+  unifault, time_only, freq_only, timefreq, stft_vit
+
+mae:
+  unifault, time_only, freq_only, stft_vit
+```
+
+`timefreq` 的预训练目标是同一样本时域/频域特征跨模态对齐，因此不支持
+`--pretrain_method mae`；做 MAE 消融时使用 `time_only` 或 `freq_only`。
 
 ## 预训练正样本
 

@@ -36,19 +36,19 @@ MODEL_CONFIGS = {
         "embed_dim": 128,
         "heads": 4,
         "depth": 4,
-        "projection_dim": 16,
+        "contrastive_projection_dim": 16,
     },
     "small": {
         "embed_dim": 256,
         "heads": 8,
         "depth": 8,
-        "projection_dim": 32,
+        "contrastive_projection_dim": 32,
     },
     "base": {
         "embed_dim": 512,
         "heads": 12,
         "depth": 16,
-        "projection_dim": 16,
+        "contrastive_projection_dim": 16,
     },
 }
 
@@ -58,40 +58,37 @@ SPLIT_NAMES = ("train", "val", "test")
 def apply_model_config(args):
     config = MODEL_CONFIGS[args.model_size]
     for key, value in config.items():
-        if key == "projection_dim" and int(getattr(args, key, 0)) > 0:
+        if key == "contrastive_projection_dim" and int(getattr(args, key, 0)) > 0:
             continue
         setattr(args, key, value)
 
 
 def configure_model_arch(args):
-    if args.pretrain_method == "contrastive" and args.projection_dim <= 0:
-        raise ValueError("projection_dim must be > 0 for contrastive pretraining")
+    if args.pretrain_method == "contrastive" and args.contrastive_projection_dim <= 0:
+        raise ValueError("contrastive_projection_dim must be > 0 for contrastive pretraining")
     if args.model_arch == "time_only":
         args.input_domain = "time_masked"
-        if args.pretrain_method == "mae":
-            raise ValueError("%s does not support MAE pretraining" % args.model_arch)
         if args.time_patch_seconds <= 0:
             raise ValueError("time_patch_seconds must be > 0 for %s" % args.model_arch)
         if args.window_seconds <= 0:
             raise ValueError("window_seconds must be > 0 for %s" % args.model_arch)
     elif args.model_arch == "freq_only":
         args.input_domain = "fft_mag"
-        if args.pretrain_method == "mae":
-            raise ValueError("%s does not support MAE pretraining" % args.model_arch)
         if args.window_seconds <= 0:
             raise ValueError("window_seconds must be > 0 for %s" % args.model_arch)
     elif args.model_arch == "timefreq":
         args.input_domain = "timefreq"
         if args.pretrain_method == "mae":
-            raise ValueError("%s does not support MAE pretraining" % args.model_arch)
+            raise ValueError(
+                "timefreq uses cross-modal contrastive pretraining; "
+                "use time_only/freq_only for MAE ablations."
+            )
         if args.time_patch_seconds <= 0:
             raise ValueError("time_patch_seconds must be > 0 for %s" % args.model_arch)
         if args.window_seconds <= 0:
             raise ValueError("window_seconds must be > 0 for %s" % args.model_arch)
     elif args.model_arch == "stft_vit":
         args.input_domain = "stft"
-        if args.pretrain_method == "mae":
-            raise ValueError("%s does not support MAE pretraining" % args.model_arch)
         if args.window_seconds <= 0:
             raise ValueError("window_seconds must be > 0 for %s" % args.model_arch)
         if args.stft_window_seconds <= 0:
@@ -279,7 +276,7 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
     dataset_stats = compute_dataset_stats(
         split_paths_map.get("train", []),
         data_normalize=args.data_normalize,
-        target_seq_len=args.target_seq_len_unifault,
+        target_seq_len=args.unifault_resample_len,
         input_domain=args.input_domain,
     )
 
@@ -302,11 +299,11 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
         transform = build_transform(
             data_normalize=args.data_normalize,
             augment_methods=(args.augment_methods if split == "train" else []),
-            jitter_std=args.jitter_std,
-            scale_std=args.scale_std,
-            shift_ratio=args.shift_ratio,
+            jitter_std=args.augment_jitter_std,
+            scale_std=args.augment_scale_std,
+            shift_ratio=args.augment_shift_ratio,
             augment_probability=args.augment_probability,
-            target_seq_len=args.target_seq_len_unifault,
+            target_seq_len=args.unifault_resample_len,
             dataset_stats=dataset_stats,
             input_domain=args.input_domain,
             window_seconds=args.window_seconds,
@@ -317,14 +314,14 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
         if args.input_domain == "fft_mag":
             collate_fn = functools.partial(
                 pad_frequency_collate,
-                max_freq_bins=args.max_freq_bins,
+                max_freq_bins=args.freq_max_bins,
             )
         elif args.input_domain == "time_masked":
             collate_fn = pad_time_collate
         elif args.input_domain == "timefreq":
             collate_fn = functools.partial(
                 pad_timefreq_collate,
-                max_freq_bins=args.max_freq_bins,
+                max_freq_bins=args.freq_max_bins,
             )
         elif args.input_domain == "stft":
             collate_fn = pad_stft_collate
@@ -379,10 +376,10 @@ def infer_data_shape(args, train_loader, infer_labels=True):
     else:
         args.num_classes = 0
 
-    if args.model_arch == "unifault" and args.seq_len % args.patch_size != 0:
+    if args.model_arch == "unifault" and args.seq_len % args.unifault_patch_size != 0:
         raise ValueError(
-            "seq_len (%d) must be divisible by patch_size (%d)"
-            % (args.seq_len, args.patch_size)
+            "seq_len (%d) must be divisible by unifault_patch_size (%d)"
+            % (args.seq_len, args.unifault_patch_size)
         )
 
 
@@ -416,9 +413,9 @@ def make_run_dirs(args, pretrain_data_ids, finetune_data_ids):
     if args.model_arch in ["time_only", "timefreq"]:
         detail_tags.append("tp%s" % safe_tag("%g" % args.time_patch_seconds))
     if args.model_arch in ["freq_only", "timefreq"]:
-        detail_tags.append("fb%d" % args.max_freq_bins)
+        detail_tags.append("fb%d" % args.freq_max_bins)
     if args.model_arch == "unifault":
-        detail_tags.append("len%d" % args.target_seq_len_unifault)
+        detail_tags.append("len%d" % args.unifault_resample_len)
     if args.model_arch == "stft_vit":
         detail_tags.append("sw%s" % safe_tag("%g" % args.stft_window_seconds))
         detail_tags.append("ss%s" % safe_tag("%g" % args.stft_stride_seconds))
@@ -467,25 +464,25 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
     print("  Data dir: %s" % data_dir)
     print("  Data ids: %s" % _format_data_ids(data_ids))
     print("  Splits: %s" % ", ".join(sorted(dataloaders.keys())))
+    input_parts = [
+        "arch=%s" % args.model_arch,
+        "channels=%d" % args.num_channels,
+        "seq_len=%d" % args.seq_len,
+        "num_classes=%s" % num_classes_text,
+    ]
+    if args.model_arch == "unifault":
+        input_parts.append("unifault_patch_size=%d" % args.unifault_patch_size)
+        input_parts.append("unifault_resample_len=%d" % args.unifault_resample_len)
+    print("  Input: %s" % " ".join(input_parts))
     print(
-        "  Input: arch=%s channels=%d seq_len=%d patch_size=%d num_classes=%s"
-        % (
-            args.model_arch,
-            args.num_channels,
-            args.seq_len,
-            args.patch_size,
-            num_classes_text,
-        )
-    )
-    print(
-        "  Model: arch=%s size=%s embed_dim=%d heads=%d depth=%d projection_dim=%d"
+        "  Model: arch=%s size=%s embed_dim=%d heads=%d depth=%d contrastive_projection_dim=%d"
         % (
             args.model_arch,
             args.model_size,
             args.embed_dim,
             args.heads,
             args.depth,
-            args.projection_dim,
+            args.contrastive_projection_dim,
         )
     )
     if args.model_arch in ["time_only", "freq_only", "timefreq", "stft_vit"]:
@@ -496,8 +493,8 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
             )
         if args.model_arch in ["freq_only", "timefreq"]:
             print(
-                "  Frequency branch: layers=%d drop_dc=True max_freq_bins=%d"
-                % (args.freq_transformer_layers, args.max_freq_bins)
+                "  Frequency branch: layers=%d drop_dc=True freq_max_bins=%d"
+                % (args.freq_transformer_layers, args.freq_max_bins)
             )
         if args.model_arch == "stft_vit":
             print(
@@ -536,7 +533,8 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
     if role == "Fine-tuning":
         init_text = init_checkpoint if init_checkpoint else "random initialization"
         print("  Init: %s" % init_text)
-    print("  UniFault target seq len: %s" % args.target_seq_len_unifault)
+    if args.model_arch == "unifault":
+        print("  UniFault resample len: %s" % args.unifault_resample_len)
     print("  Output: %s" % args.run_dir)
 
 

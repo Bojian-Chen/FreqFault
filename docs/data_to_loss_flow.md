@@ -14,21 +14,41 @@ raw sample [L, C] or [C, L]
 
 微调时标签来自数据文件；预训练时如果没有标签，会用 `DummyTarget` 填充。
 
+通道策略：
+
+```text
+pretrain:
+  通道已在数据预处理阶段拆成独立单通道样本
+
+finetune:
+  多通道样本 [B, C, ...]
+  -> 展开成 [B*C, 1, ...]
+  -> 每个通道独立进同一个模型
+  -> 通道 feature mean 融合成 [B, D]
+```
+
+该策略用于 `time_only/freq_only/timefreq/stft_vit`。`unifault` 本身已经按
+通道独立 patch，再对 token 做 pooling。
+
 ## 2. UniFault
 
 ```text
 x [C, L]
 -> optional train augmentation
--> ResampleLength(target_seq_len_unifault)
+-> ResampleLength(unifault_resample_len)
 -> normalization
 -> default collate
--> batch x [B, C, target_seq_len_unifault]
+-> batch x [B, C, unifault_resample_len]
 ```
 
 预训练：
 
 ```text
-MAE or contrastive path from original UniFault backbone
+contrastive:
+  original UniFault cl_pretrain path
+
+mae:
+  original UniFault patch MAE
 ```
 
 微调：
@@ -53,19 +73,28 @@ x [C, L]
 预训练：
 
 ```text
+contrastive:
 time_x/time_mask
 -> masked time shift view
 -> time encoder
 -> time_projector
--> z1 [B, projection_dim]
+-> z1 [B, contrastive_projection_dim]
 
 time_x/time_mask
 -> masked scale+jitter view
 -> time encoder
 -> time_projector
--> z2 [B, projection_dim]
+-> z2 [B, contrastive_projection_dim]
 
 NTXentLoss(z1, z2)
+
+mae:
+time_x/time_mask
+-> ContinuousTimeTokenizer
+-> random mask valid time patch tokens
+-> time_encoder visible tokens
+-> MAE decoder
+-> reconstruct masked aggregated time tokens
 ```
 
 微调：
@@ -90,27 +119,36 @@ x [C, L]
 -> normalization
 -> pad_frequency_collate
 -> drop 0Hz/DC bin
--> keep first max_freq_bins non-DC bins
--> freq_x [B, C, max_freq_bins]
--> freq_mask [B, max_freq_bins]
+-> keep first freq_max_bins non-DC bins
+-> freq_x [B, C, freq_max_bins]
+-> freq_mask [B, freq_max_bins]
 ```
 
 预训练：
 
 ```text
+contrastive:
 freq_x/freq_mask
 -> frequency scale + bin dropout view1
 -> freq encoder
 -> freq_projector
--> z1 [B, projection_dim]
+-> z1 [B, contrastive_projection_dim]
 
 freq_x/freq_mask
 -> frequency scale + bin dropout view2
 -> freq encoder
 -> freq_projector
--> z2 [B, projection_dim]
+-> z2 [B, contrastive_projection_dim]
 
 NTXentLoss(z1, z2)
+
+mae:
+freq_x/freq_mask
+-> FrequencyBinTokenizer
+-> random mask valid non-DC FFT bin tokens
+-> freq_encoder visible tokens
+-> MAE decoder
+-> reconstruct masked raw channel amplitudes [C]
 ```
 
 微调：
@@ -138,29 +176,31 @@ x [C, L]
    -> time_x [B, C, max_L]
    -> time_mask [B, max_L]
    -> drop 0Hz/DC bin
-   -> freq_x [B, C, max_freq_bins]
-   -> freq_mask [B, max_freq_bins]
+   -> freq_x [B, C, freq_max_bins]
+   -> freq_mask [B, freq_max_bins]
 ```
 
 预训练：
 
 ```text
+contrastive only:
 time_x/time_mask
 -> time encoder
 -> time_feature [B, D]
 -> time_projector
--> z_time [B, projection_dim]
+-> z_time [B, contrastive_projection_dim]
 
 freq_x/freq_mask
 -> freq encoder
 -> freq_feature [B, D]
 -> freq_projector
--> z_freq [B, projection_dim]
+-> z_freq [B, contrastive_projection_dim]
 
 NTXentLoss(z_time, z_freq)
 ```
 
 同一样本的时域/频域表示是正样本，batch 内其他样本是负样本。
+`timefreq` 不支持 `--pretrain_method mae`。
 
 微调：
 
@@ -197,21 +237,30 @@ x [C, L]
 预训练：
 
 ```text
+contrastive:
 stft_x/masks
 -> STFT scale+jitter+bin-dropout view1
 -> per-band ViT encoders
 -> concat band CLS feature
 -> stft_projector
--> z1 [B, projection_dim]
+-> z1 [B, contrastive_projection_dim]
 
 stft_x/masks
 -> STFT scale+jitter+bin-dropout view2
 -> per-band ViT encoders
 -> concat band CLS feature
 -> stft_projector
--> z2 [B, projection_dim]
+-> z2 [B, contrastive_projection_dim]
 
 NTXentLoss(z1, z2)
+
+mae:
+stft_x/masks
+-> per-band STFT patches
+-> random mask valid patches in valid bands
+-> per-band ViT encoder visible patches
+-> MAE decoder
+-> reconstruct masked log-STFT patches
 ```
 
 微调：
@@ -240,9 +289,9 @@ stft_x/masks
 对比学习预训练：
 
 ```text
-local z [local_B, projection_dim]
+local z [local_B, contrastive_projection_dim]
 -> all_gather across ranks
--> global z [global_B, projection_dim]
+-> global z [global_B, contrastive_projection_dim]
 -> NTXentLoss
 ```
 

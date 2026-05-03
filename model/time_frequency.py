@@ -1,4 +1,5 @@
 import math
+import copy
 
 import torch
 import torch.nn as nn
@@ -46,6 +47,28 @@ def _make_transformer_encoder(embed_dim, heads, depth, dropout):
 def _masked_mean(tokens, token_mask):
     weights = token_mask.to(dtype=tokens.dtype).unsqueeze(-1)
     return (tokens * weights).sum(dim=1) / weights.sum(dim=1).clamp_min(1.0)
+
+
+def _single_channel_args(args):
+    branch_args = copy.copy(args)
+    branch_args.num_channels = 1
+    return branch_args
+
+
+def _flatten_channel_samples(x, mask=None):
+    if x.ndim != 3:
+        raise ValueError("Expected input shape [B, C, L], got %s" % (tuple(x.shape),))
+    batch_size, num_channels, seq_len = x.shape
+    x = x.reshape(batch_size * num_channels, 1, seq_len)
+    if mask is not None:
+        mask = mask.to(device=x.device, dtype=torch.bool)
+        mask = mask.repeat_interleave(num_channels, dim=0)
+    return x, mask, batch_size, num_channels
+
+
+def _mean_channel_features(features, batch_size, num_channels):
+    features = features.view(batch_size, num_channels, -1)
+    return features.mean(dim=1)
 
 
 def _make_projector(embed_dim, projection_dim):
@@ -386,13 +409,14 @@ class TimeOnlyBackbone(nn.Module, TimeFrequencyFeatureMixin):
         super().__init__()
         self.args = args
         self.embed_dim = int(args.embed_dim)
-        self.projection_dim = int(args.projection_dim)
+        self.projection_dim = int(args.contrastive_projection_dim)
         self.num_classes = int(args.num_classes)
-        self.shift_ratio = float(getattr(args, "shift_ratio", 0.05))
-        self.scale_std = float(getattr(args, "scale_std", 0.1))
-        self.jitter_std = float(getattr(args, "jitter_std", 0.01))
+        self.shift_ratio = float(args.augment_shift_ratio)
+        self.scale_std = float(args.augment_scale_std)
+        self.jitter_std = float(args.augment_jitter_std)
 
-        self.time_tokenizer = ContinuousTimeTokenizer(args)
+        branch_args = _single_channel_args(args)
+        self.time_tokenizer = ContinuousTimeTokenizer(branch_args)
         time_layers = int(getattr(args, "time_transformer_layers", args.depth))
         self.time_encoder = _make_transformer_encoder(
             self.embed_dim,
@@ -414,7 +438,12 @@ class TimeOnlyBackbone(nn.Module, TimeFrequencyFeatureMixin):
 
     def forward(self, batch):
         time_x, time_mask = self._unpack(batch)
-        return self.encode_time_feature(time_x, time_mask=time_mask)
+        time_x, time_mask, batch_size, num_channels = _flatten_channel_samples(
+            time_x,
+            time_mask,
+        )
+        features = self.encode_time_feature(time_x, time_mask=time_mask)
+        return _mean_channel_features(features, batch_size, num_channels)
 
     def predict(self, features):
         if self.head is None:
@@ -437,8 +466,20 @@ class TimeOnlyBackbone(nn.Module, TimeFrequencyFeatureMixin):
             scale_std=self.scale_std,
             jitter_std=self.jitter_std,
         )
-        z1 = self.time_projector(self.encode_time_feature(x_aug1, time_mask=time_mask))
-        z2 = self.time_projector(self.encode_time_feature(x_aug2, time_mask=time_mask))
+        x_aug1, mask1, batch_size, num_channels = _flatten_channel_samples(
+            x_aug1,
+            time_mask,
+        )
+        x_aug2, mask2, _, _ = _flatten_channel_samples(
+            x_aug2,
+            time_mask,
+        )
+        feature1 = self.encode_time_feature(x_aug1, time_mask=mask1)
+        feature2 = self.encode_time_feature(x_aug2, time_mask=mask2)
+        feature1 = _mean_channel_features(feature1, batch_size, num_channels)
+        feature2 = _mean_channel_features(feature2, batch_size, num_channels)
+        z1 = self.time_projector(feature1)
+        z2 = self.time_projector(feature2)
         return F.normalize(z1, dim=1), F.normalize(z2, dim=1)
 
 
@@ -447,12 +488,13 @@ class FrequencyOnlyBackbone(nn.Module, TimeFrequencyFeatureMixin):
         super().__init__()
         self.args = args
         self.embed_dim = int(args.embed_dim)
-        self.projection_dim = int(args.projection_dim)
+        self.projection_dim = int(args.contrastive_projection_dim)
         self.num_classes = int(args.num_classes)
-        self.scale_std = float(getattr(args, "scale_std", 0.1))
+        self.scale_std = float(args.augment_scale_std)
         self.freq_bin_dropout = float(getattr(args, "freq_bin_dropout", 0.05))
 
-        self.freq_tokenizer = FrequencyBinTokenizer(args)
+        branch_args = _single_channel_args(args)
+        self.freq_tokenizer = FrequencyBinTokenizer(branch_args)
         freq_layers = int(getattr(args, "freq_transformer_layers", args.depth))
         self.freq_encoder = _make_transformer_encoder(
             self.embed_dim,
@@ -477,7 +519,12 @@ class FrequencyOnlyBackbone(nn.Module, TimeFrequencyFeatureMixin):
 
     def forward(self, batch):
         freq_x, freq_mask = self._unpack(batch)
-        return self.encode_frequency_feature(freq_x, freq_mask=freq_mask)
+        freq_x, freq_mask, batch_size, num_channels = _flatten_channel_samples(
+            freq_x,
+            freq_mask,
+        )
+        features = self.encode_frequency_feature(freq_x, freq_mask=freq_mask)
+        return _mean_channel_features(features, batch_size, num_channels)
 
     def predict(self, features):
         if self.head is None:
@@ -501,8 +548,20 @@ class FrequencyOnlyBackbone(nn.Module, TimeFrequencyFeatureMixin):
             scale_std=self.scale_std,
             bin_dropout=self.freq_bin_dropout,
         )
-        z1 = self.freq_projector(self.encode_frequency_feature(x_aug1, freq_mask=freq_mask))
-        z2 = self.freq_projector(self.encode_frequency_feature(x_aug2, freq_mask=freq_mask))
+        x_aug1, mask1, batch_size, num_channels = _flatten_channel_samples(
+            x_aug1,
+            freq_mask,
+        )
+        x_aug2, mask2, _, _ = _flatten_channel_samples(
+            x_aug2,
+            freq_mask,
+        )
+        feature1 = self.encode_frequency_feature(x_aug1, freq_mask=mask1)
+        feature2 = self.encode_frequency_feature(x_aug2, freq_mask=mask2)
+        feature1 = _mean_channel_features(feature1, batch_size, num_channels)
+        feature2 = _mean_channel_features(feature2, batch_size, num_channels)
+        z1 = self.freq_projector(feature1)
+        z2 = self.freq_projector(feature2)
         return F.normalize(z1, dim=1), F.normalize(z2, dim=1)
 
 
@@ -511,11 +570,12 @@ class TimeFrequencyBackbone(nn.Module, TimeFrequencyFeatureMixin):
         super().__init__()
         self.args = args
         self.embed_dim = int(args.embed_dim)
-        self.projection_dim = int(args.projection_dim)
+        self.projection_dim = int(args.contrastive_projection_dim)
         self.num_classes = int(args.num_classes)
 
-        self.time_tokenizer = ContinuousTimeTokenizer(args)
-        self.freq_tokenizer = FrequencyBinTokenizer(args)
+        branch_args = _single_channel_args(args)
+        self.time_tokenizer = ContinuousTimeTokenizer(branch_args)
+        self.freq_tokenizer = FrequencyBinTokenizer(branch_args)
         time_layers = int(getattr(args, "time_transformer_layers", args.depth))
         freq_layers = int(getattr(args, "freq_transformer_layers", args.depth))
         self.time_encoder = _make_transformer_encoder(
@@ -550,8 +610,22 @@ class TimeFrequencyBackbone(nn.Module, TimeFrequencyFeatureMixin):
 
     def forward(self, batch):
         time_x, time_mask, freq_x, freq_mask = self._unpack(batch)
+        time_x, time_mask, batch_size, num_channels = _flatten_channel_samples(
+            time_x,
+            time_mask,
+        )
+        freq_x, freq_mask, freq_batch_size, freq_num_channels = _flatten_channel_samples(
+            freq_x,
+            freq_mask,
+        )
         time_feature = self.encode_time_feature(time_x, time_mask=time_mask)
         freq_feature = self.encode_frequency_feature(freq_x, freq_mask=freq_mask)
+        time_feature = _mean_channel_features(time_feature, batch_size, num_channels)
+        freq_feature = _mean_channel_features(
+            freq_feature,
+            freq_batch_size,
+            freq_num_channels,
+        )
         return torch.cat([time_feature, freq_feature], dim=1)
 
     def predict(self, features):
@@ -564,8 +638,22 @@ class TimeFrequencyBackbone(nn.Module, TimeFrequencyFeatureMixin):
 
     def cl_pretrain(self, batch):
         time_x, time_mask, freq_x, freq_mask = self._unpack(batch)
+        time_x, time_mask, batch_size, num_channels = _flatten_channel_samples(
+            time_x,
+            time_mask,
+        )
+        freq_x, freq_mask, freq_batch_size, freq_num_channels = _flatten_channel_samples(
+            freq_x,
+            freq_mask,
+        )
         time_feature = self.encode_time_feature(time_x, time_mask=time_mask)
         freq_feature = self.encode_frequency_feature(freq_x, freq_mask=freq_mask)
+        time_feature = _mean_channel_features(time_feature, batch_size, num_channels)
+        freq_feature = _mean_channel_features(
+            freq_feature,
+            freq_batch_size,
+            freq_num_channels,
+        )
         z_time = self.time_projector(time_feature)
         z_freq = self.freq_projector(freq_feature)
         return F.normalize(z_time, dim=1), F.normalize(z_freq, dim=1)

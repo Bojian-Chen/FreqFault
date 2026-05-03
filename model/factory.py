@@ -1,6 +1,9 @@
 import copy
 
 from model.mae import MaskedAutoencoderTimeSeries
+from model.mae import MaskedAutoencoderFrequencyOnly
+from model.mae import MaskedAutoencoderSTFTViT
+from model.mae import MaskedAutoencoderTimeOnly
 from model.model_unifault import Transformer_bkbone
 from model.stft_vit import STFTViTBackbone
 from model.time_frequency import FrequencyOnlyBackbone
@@ -15,22 +18,25 @@ def build_model(args, num_classes=None, for_pretraining=False):
 
     if getattr(model_args, "model_arch", "unifault") == "time_only":
         if for_pretraining and model_args.pretrain_method == "mae":
-            raise ValueError("time_only does not support MAE pretraining")
+            return MaskedAutoencoderTimeOnly(model_args)
         return TimeOnlyBackbone(model_args)
 
     if getattr(model_args, "model_arch", "unifault") == "freq_only":
         if for_pretraining and model_args.pretrain_method == "mae":
-            raise ValueError("freq_only does not support MAE pretraining")
+            return MaskedAutoencoderFrequencyOnly(model_args)
         return FrequencyOnlyBackbone(model_args)
 
     if getattr(model_args, "model_arch", "unifault") == "timefreq":
         if for_pretraining and model_args.pretrain_method == "mae":
-            raise ValueError("timefreq does not support MAE pretraining")
+            raise ValueError(
+                "timefreq uses cross-modal contrastive pretraining; "
+                "use time_only/freq_only for MAE ablations."
+            )
         return TimeFrequencyBackbone(model_args)
 
     if getattr(model_args, "model_arch", "unifault") == "stft_vit":
         if for_pretraining and model_args.pretrain_method == "mae":
-            raise ValueError("stft_vit does not support MAE pretraining")
+            return MaskedAutoencoderSTFTViT(model_args)
         return STFTViTBackbone(model_args)
 
     if getattr(model_args, "model_arch", "unifault") == "unifault":

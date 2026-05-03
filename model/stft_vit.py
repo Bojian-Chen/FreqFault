@@ -1,4 +1,5 @@
 import math
+import copy
 
 import torch
 import torch.nn as nn
@@ -71,6 +72,36 @@ def _make_classifier(input_dim, hidden_dim, num_classes, dropout):
         nn.Dropout(p=dropout),
         nn.Linear(hidden_dim, num_classes),
     )
+
+
+def _single_channel_args(args):
+    branch_args = copy.copy(args)
+    branch_args.num_channels = 1
+    return branch_args
+
+
+def _flatten_stft_channels(stft_x, stft_bin_mask, stft_band_mask, stft_freqs):
+    if stft_x.ndim != 5:
+        raise ValueError("Expected stft_x shape [B, bands, C, F, T], got %s" % (tuple(stft_x.shape),))
+    batch_size, num_bands, num_channels, freq_len, time_len = stft_x.shape
+    stft_x = stft_x.permute(0, 2, 1, 3, 4).contiguous()
+    stft_x = stft_x.view(batch_size * num_channels, num_bands, 1, freq_len, time_len)
+    stft_bin_mask = stft_bin_mask.repeat_interleave(num_channels, dim=0)
+    stft_band_mask = stft_band_mask.repeat_interleave(num_channels, dim=0)
+    stft_freqs = stft_freqs.repeat_interleave(num_channels, dim=0)
+    return (
+        stft_x,
+        stft_bin_mask,
+        stft_band_mask,
+        stft_freqs,
+        batch_size,
+        num_channels,
+    )
+
+
+def _mean_channel_features(features, batch_size, num_channels):
+    features = features.view(batch_size, num_channels, -1)
+    return features.mean(dim=1)
 
 
 def _augment_stft(x, bin_mask=None, band_mask=None, scale_std=0.1,
@@ -225,11 +256,11 @@ class STFTViTBackbone(nn.Module):
         super().__init__()
         self.args = args
         self.embed_dim = int(args.embed_dim)
-        self.projection_dim = int(args.projection_dim)
+        self.projection_dim = int(args.contrastive_projection_dim)
         self.num_classes = int(args.num_classes)
         self.num_channels = int(args.num_channels)
-        self.scale_std = float(getattr(args, "scale_std", 0.1))
-        self.jitter_std = float(getattr(args, "jitter_std", 0.01))
+        self.scale_std = float(args.augment_scale_std)
+        self.jitter_std = float(args.augment_jitter_std)
         self.bin_dropout = float(getattr(args, "freq_bin_dropout", 0.05))
         self.band_edges_hz = _parse_band_edges(
             getattr(args, "stft_band_edges_hz", "0,1000,2000,4000,8000,12000")
@@ -240,8 +271,9 @@ class STFTViTBackbone(nn.Module):
         self.cls_tokens = int(args.stft_cls_tokens)
         self.feature_dim = self.num_bands * self.cls_tokens * self.embed_dim
 
+        branch_args = _single_channel_args(args)
         self.band_encoders = nn.ModuleList([
-            STFTBandViT(args, self.band_edges_hz)
+            STFTBandViT(branch_args, self.band_edges_hz)
             for _ in range(self.num_bands)
         ])
         self.band_cls_tokens = nn.Parameter(
@@ -287,12 +319,16 @@ class STFTViTBackbone(nn.Module):
 
     def forward(self, batch):
         stft_x, stft_bin_mask, stft_band_mask, stft_freqs = self._unpack(batch)
-        return self.encode_stft_feature(
+        stft_x, stft_bin_mask, stft_band_mask, stft_freqs, batch_size, num_channels = (
+            _flatten_stft_channels(stft_x, stft_bin_mask, stft_band_mask, stft_freqs)
+        )
+        features = self.encode_stft_feature(
             stft_x,
             stft_bin_mask,
             stft_band_mask,
             stft_freqs,
         )
+        return _mean_channel_features(features, batch_size, num_channels)
 
     def predict(self, features):
         if self.head is None:
@@ -320,16 +356,32 @@ class STFTViTBackbone(nn.Module):
             jitter_std=self.jitter_std,
             bin_dropout=self.bin_dropout,
         )
-        z1 = self.stft_projector(self.encode_stft_feature(
+        aug1, mask1, band_mask1, freqs1, batch_size, num_channels = _flatten_stft_channels(
             aug1,
             stft_bin_mask,
             stft_band_mask,
             stft_freqs,
-        ))
-        z2 = self.stft_projector(self.encode_stft_feature(
+        )
+        aug2, mask2, band_mask2, freqs2, _, _ = _flatten_stft_channels(
             aug2,
             stft_bin_mask,
             stft_band_mask,
             stft_freqs,
-        ))
+        )
+        feature1 = self.encode_stft_feature(
+            aug1,
+            mask1,
+            band_mask1,
+            freqs1,
+        )
+        feature2 = self.encode_stft_feature(
+            aug2,
+            mask2,
+            band_mask2,
+            freqs2,
+        )
+        feature1 = _mean_channel_features(feature1, batch_size, num_channels)
+        feature2 = _mean_channel_features(feature2, batch_size, num_channels)
+        z1 = self.stft_projector(feature1)
+        z2 = self.stft_projector(feature2)
         return F.normalize(z1, dim=1), F.normalize(z2, dim=1)

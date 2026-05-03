@@ -46,8 +46,8 @@ def build_parser():
         # default=['CWRU', 'FEMTO', 'HITSM_self_built', 'HITSM_SpectraQuest', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'PU', 'TORINO_FD', 'UO', 'XJTUSY','mixed'],
         # default=['CWRU', 'FEMTO', 'HITSM_self_built', 'HITSM_SpectraQuest', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'PU', 'TORINO_FD', 'UO', 'XJTUSY'],
         # default=['CWRU_12k','CWRU_48K', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23', 'JNU','FEMTO','SEU','HUST24'],
-        # default=['CWRU_12k','CWRU_48k', 'DIRG', 'XJTU','SEU', 'HUST24', 'FEMTO'],
-        default  = ['CWRU_12k','CWRU_48K', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23','FEMTO','HUST24'],
+        default=['CWRU_12k','CWRU_48k', 'DIRG', 'XJTU','SEU', 'HUST24', 'FEMTO'],
+        # default  = ['CWRU_12k','CWRU_48K', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23','FEMTO','HUST24'],
         help="Dataset folders under pretrain_data_dir. Empty means auto-detect all.",
     )
     parser.add_argument(
@@ -56,70 +56,198 @@ def build_parser():
         default=['PU'],
         help="Dataset folders under finetune_data_dir. Empty means auto-detect all.",
     )
-    parser.add_argument(
-        "--target_seq_len_unifault",
-        type=int,
-        default=1024,
-        help="UniFault-only resample length. Use 0 to keep original length.",
-    )
-
     # Backbone model configuration.
     parser.add_argument(
         "--model_arch",
         choices=["unifault", "time_only", "freq_only", "timefreq", "stft_vit"],
-        default="timefreq",
-        help="Backbone architecture. unifault preserves the original time-domain path.",
+        default="freq_only",
+        help=(
+            "Backbone architecture: unifault, time_only, freq_only, "
+            "timefreq, or stft_vit."
+        ),
     )
     parser.add_argument(
         "--model_size",
         choices=["tiny", "small", "base"],
         default="tiny",
+        help="Preset for embed_dim/heads/depth/default contrastive projection size.",
     )
-    parser.add_argument("--patch_size", type=int, default=64)
-    parser.add_argument("--dropout", type=float, default=0.1)
     parser.add_argument(
-        "--projection_dim",
+        "--dropout",
+        type=float,
+        default=0.1,
+        help="Dropout used by Transformer encoders, classifiers, and MAE decoders.",
+    )
+    parser.add_argument(
+        "--window_seconds",
+        type=float,
+        default=0.1,
+        help=(
+            "Physical duration in seconds represented by each sample. Used by "
+            "time_only/timefreq frequency coordinates and stft_vit sample-rate inference."
+        ),
+    )
+
+    # UniFault-only model configuration.
+    parser.add_argument(
+        "--unifault_resample_len",
+        type=int,
+        default=1024,
+        help="UniFault only: resample each input sample to this length before patching.",
+    )
+    parser.add_argument(
+        "--unifault_patch_size",
+        type=int,
+        default=64,
+        help=(
+            "UniFault only: number of resampled time points in each non-overlapping "
+            "UniFault patch."
+        ),
+    )
+
+    # Contrastive pretraining configuration.
+    parser.add_argument(
+        "--contrastive_projection_dim",
         type=int,
         default=0,
-        help="Contrastive projection dimension. Use 0 for the model-size default.",
+        help=(
+            "Contrastive only: output dimension of projection heads. "
+            "Use 0 for the model-size default."
+        ),
     )
-    parser.add_argument("--window_seconds", type=float, default=0.1)
-    parser.add_argument("--time_patch_seconds", type=float, default=0.005)
     parser.add_argument(
-        "--max_freq_bins",
+        "--contrastive_temperature",
+        type=float,
+        default=0.07,
+        help="Contrastive only: NT-Xent temperature.",
+    )
+
+    # Time-branch configuration, used by time_only and timefreq.
+    parser.add_argument(
+        "--time_patch_seconds",
+        type=float,
+        default=0.005,
+        help=(
+            "time_only/timefreq: physical duration of each time-domain token "
+            "before RBF aggregation."
+        ),
+    )
+    parser.add_argument(
+        "--time_transformer_layers",
+        type=int,
+        default=4,
+        help="time_only/timefreq: number of Transformer layers in the time branch.",
+    )
+
+    # Frequency-branch configuration, used by freq_only and timefreq.
+    parser.add_argument(
+        "--freq_max_bins",
         type=int,
         default=600,
-        help="Use the first N non-DC FFT bins. Use 0 to keep all non-DC bins in each batch.",
+        help=(
+            "freq_only/timefreq: keep the first N non-DC FFT bins. "
+            "Use 0 to keep all non-DC bins in each batch."
+        ),
     )
-    parser.add_argument("--freq_bin_dropout", type=float, default=0.05)
-    parser.add_argument("--time_transformer_layers", type=int, default=4)
-    parser.add_argument("--freq_transformer_layers", type=int, default=4)
-    parser.add_argument("--stft_window_seconds", type=float, default=0.01)
-    parser.add_argument("--stft_stride_seconds", type=float, default=0.005)
+    parser.add_argument(
+        "--freq_transformer_layers",
+        type=int,
+        default=4,
+        help="freq_only/timefreq: number of Transformer layers in the frequency branch.",
+    )
+    parser.add_argument(
+        "--freq_bin_dropout",
+        type=float,
+        default=0.05,
+        help=(
+            "freq_only/stft_vit contrastive augmentation: probability of dropping "
+            "frequency bins."
+        ),
+    )
+
+    # STFT-ViT-only configuration.
+    parser.add_argument(
+        "--stft_window_seconds",
+        type=float,
+        default=0.01,
+        help="stft_vit only: physical STFT window duration in seconds.",
+    )
+    parser.add_argument(
+        "--stft_stride_seconds",
+        type=float,
+        default=0.005,
+        help="stft_vit only: physical STFT hop/stride duration in seconds.",
+    )
     parser.add_argument(
         "--stft_band_edges_hz",
         type=str,
         default="0,1000,2000,4000,8000,12000",
-        help="Comma-separated fixed STFT band edges in Hz.",
+        help=(
+            "stft_vit only: comma-separated fixed frequency band edges in Hz. "
+            "Bins above the last edge are discarded."
+        ),
     )
-    parser.add_argument("--stft_patch_freq_bins", type=int, default=4)
-    parser.add_argument("--stft_patch_time_frames", type=int, default=2)
-    parser.add_argument("--stft_cls_tokens", type=int, default=1)
-    parser.add_argument("--stft_transformer_layers", type=int, default=4)
+    parser.add_argument(
+        "--stft_patch_freq_bins",
+        type=int,
+        default=4,
+        help="stft_vit only: number of STFT frequency bins per ViT patch.",
+    )
+    parser.add_argument(
+        "--stft_patch_time_frames",
+        type=int,
+        default=2,
+        help="stft_vit only: number of STFT time frames per ViT patch.",
+    )
+    parser.add_argument(
+        "--stft_cls_tokens",
+        type=int,
+        default=1,
+        help="stft_vit only: number of learnable CLS tokens per frequency band.",
+    )
+    parser.add_argument(
+        "--stft_transformer_layers",
+        type=int,
+        default=4,
+        help="stft_vit only: number of Transformer layers in each band encoder.",
+    )
 
     # Pretraining objective.
     parser.add_argument(
         "--pretrain_method",
         choices=["mae", "contrastive"],
-        default="contrastive",
+        default="mae",
+        help=(
+            "Pretraining objective. MAE supports unifault/time_only/freq_only/stft_vit; "
+            "timefreq supports contrastive only."
+        ),
     )
-    parser.add_argument("--mask_ratio", type=float, default=0.5)
-    parser.add_argument("--temperature", type=float, default=0.07)
+    parser.add_argument(
+        "--mae_mask_ratio",
+        type=float,
+        default=0.5,
+        help="MAE only: fraction of valid tokens/patches to mask.",
+    )
 
     # MAE decoder configuration.
-    parser.add_argument("--decoder_embed_dim", type=int, default=128)
-    parser.add_argument("--decoder_depth", type=int, default=2)
-    parser.add_argument("--decoder_heads", type=int, default=4)
+    parser.add_argument(
+        "--mae_decoder_embed_dim",
+        type=int,
+        default=128,
+        help="MAE only: decoder embedding dimension.",
+    )
+    parser.add_argument(
+        "--mae_decoder_depth",
+        type=int,
+        default=2,
+        help="MAE only: number of decoder Transformer layers.",
+    )
+    parser.add_argument(
+        "--mae_decoder_heads",
+        type=int,
+        default=4,
+        help="MAE only: number of decoder attention heads.",
+    )
 
     # Optimization and dataloader settings.
     parser.add_argument("--pretrain_batch_size", type=int, default=256)
@@ -185,10 +313,30 @@ def build_parser():
         choices=["jitter", "scale", "shift"],
         help="Train-split augmentations. Empty means no augmentation.",
     )
-    parser.add_argument("--jitter_std", type=float, default=0.01)
-    parser.add_argument("--scale_std", type=float, default=0.1)
-    parser.add_argument("--shift_ratio", type=float, default=0.05)
-    parser.add_argument("--augment_probability", type=float, default=0.5)
+    parser.add_argument(
+        "--augment_jitter_std",
+        type=float,
+        default=0.01,
+        help="Train augmentation and single-modal contrastive views: Gaussian noise std.",
+    )
+    parser.add_argument(
+        "--augment_scale_std",
+        type=float,
+        default=0.1,
+        help="Train augmentation and contrastive views: multiplicative scale std.",
+    )
+    parser.add_argument(
+        "--augment_shift_ratio",
+        type=float,
+        default=0.05,
+        help="Train augmentation and time_only contrastive views: max time shift ratio.",
+    )
+    parser.add_argument(
+        "--augment_probability",
+        type=float,
+        default=0.5,
+        help="Probability for each selected train-split data augmentation.",
+    )
 
     # Checkpoint, output, and runtime settings.
     parser.add_argument("--pretrained_path", type=str, 
@@ -242,11 +390,6 @@ def parse_args():
     config_args, _ = parser.parse_known_args()
     config = load_yaml_config(config_args.config)
     if config:
-        if "batch_size" in config:
-            config.setdefault("pretrain_batch_size", config["batch_size"])
-            config.setdefault("finetune_batch_size", config["batch_size"])
-        if "target_seq_len" in config and "target_seq_len_unifault" not in config:
-            config["target_seq_len_unifault"] = config["target_seq_len"]
         valid_dests = {
             action.dest
             for action in parser._actions
