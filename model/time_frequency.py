@@ -186,7 +186,7 @@ def _augment_spectrum(x, freq_mask=None, scale_std=0.1, bin_dropout=0.05):
 
 
 class ContinuousTimeTokenizer(nn.Module):
-    """Patch-by-physical-time tokenizer with RBF continuous kernel aggregation."""
+    """Patch-by-physical-time tokenizer with selectable point aggregation."""
 
     def __init__(self, args):
         super().__init__()
@@ -194,11 +194,17 @@ class ContinuousTimeTokenizer(nn.Module):
         self.embed_dim = int(args.embed_dim)
         self.window_seconds = float(args.window_seconds)
         self.time_patch_seconds = float(args.time_patch_seconds)
+        self.patch_aggregation = getattr(args, "time_patch_aggregation", "rbf")
 
         if self.window_seconds <= 0:
             raise ValueError("window_seconds must be > 0")
         if self.time_patch_seconds <= 0:
             raise ValueError("time_patch_seconds must be > 0")
+        if self.patch_aggregation not in ["rbf", "attention"]:
+            raise ValueError(
+                "time_patch_aggregation must be 'rbf' or 'attention', got %s"
+                % self.patch_aggregation
+            )
 
         self.num_time_tokens = max(
             1,
@@ -207,8 +213,18 @@ class ContinuousTimeTokenizer(nn.Module):
         center = 0.5 * self.time_patch_seconds
         sigma = max(self.time_patch_seconds * 0.25, 1e-6)
         self.point_proj = nn.Linear(self.num_channels, self.embed_dim)
-        self.rbf_center = nn.Parameter(torch.full((self.embed_dim,), center))
-        self.rbf_log_sigma = nn.Parameter(torch.full((self.embed_dim,), math.log(sigma)))
+        if self.patch_aggregation == "rbf":
+            self.rbf_center = nn.Parameter(torch.full((self.embed_dim,), center))
+            self.rbf_log_sigma = nn.Parameter(torch.full((self.embed_dim,), math.log(sigma)))
+        else:
+            self.attn_query = nn.Parameter(torch.zeros(1, 1, self.embed_dim))
+            self.patch_attention = nn.MultiheadAttention(
+                embed_dim=self.embed_dim,
+                num_heads=_compatible_num_heads(self.embed_dim, int(args.heads)),
+                dropout=float(args.dropout),
+                batch_first=True,
+            )
+            self.patch_attention_norm = nn.LayerNorm(self.embed_dim)
         self.pos_drop = nn.Dropout(p=float(args.dropout))
 
     def _window_plan(self, valid_lengths):
@@ -308,19 +324,30 @@ class ContinuousTimeTokenizer(nn.Module):
         ).view(len(segments), max_segment_len, self.embed_dim)
         point_features = point_features + time_encoding
 
-        sigma = self.rbf_log_sigma.exp().clamp_min(1e-6)
-        rbf_logits = -0.5 * (
-            (time_values.unsqueeze(-1) - self.rbf_center.view(1, 1, -1))
-            / sigma.view(1, 1, -1)
-        ) ** 2
-        rbf_logits = rbf_logits.masked_fill(
-            ~segment_valid.unsqueeze(-1),
-            torch.finfo(rbf_logits.dtype).min,
-        )
-        weights = torch.softmax(rbf_logits, dim=1)
-        weights = weights * segment_valid.unsqueeze(-1).to(dtype=weights.dtype)
-        weights = weights / weights.sum(dim=1, keepdim=True).clamp_min(1e-6)
-        token_values = (point_features * weights).sum(dim=1)
+        if self.patch_aggregation == "attention":
+            query = self.attn_query.expand(point_features.size(0), -1, -1)
+            token_values, _ = self.patch_attention(
+                query,
+                point_features,
+                point_features,
+                key_padding_mask=~segment_valid,
+                need_weights=False,
+            )
+            token_values = self.patch_attention_norm(token_values.squeeze(1))
+        else:
+            sigma = self.rbf_log_sigma.exp().clamp_min(1e-6)
+            rbf_logits = -0.5 * (
+                (time_values.unsqueeze(-1) - self.rbf_center.view(1, 1, -1))
+                / sigma.view(1, 1, -1)
+            ) ** 2
+            rbf_logits = rbf_logits.masked_fill(
+                ~segment_valid.unsqueeze(-1),
+                torch.finfo(rbf_logits.dtype).min,
+            )
+            weights = torch.softmax(rbf_logits, dim=1)
+            weights = weights * segment_valid.unsqueeze(-1).to(dtype=weights.dtype)
+            weights = weights / weights.sum(dim=1, keepdim=True).clamp_min(1e-6)
+            token_values = (point_features * weights).sum(dim=1)
 
         batch_ids = torch.as_tensor(batch_ids, device=x.device, dtype=torch.long)
         window_ids = torch.as_tensor(window_ids, device=x.device, dtype=torch.long)

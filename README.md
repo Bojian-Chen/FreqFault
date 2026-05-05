@@ -126,6 +126,7 @@ train data augmentation:
 --unifault_resample_len 1024
 --unifault_patch_size 64
 --time_patch_seconds 0.005
+--time_patch_aggregation {rbf,attention}
 --freq_max_bins 600
 --freq_bin_dropout 0.05
 --time_transformer_layers 4
@@ -161,6 +162,31 @@ mae:
 
 `timefreq` 的预训练目标是同一样本时域/频域特征跨模态对齐，因此不支持
 `--pretrain_method mae`；做 MAE 消融时使用 `time_only` 或 `freq_only`。
+
+## 异常检测微调
+
+M01/M02/M03 这类二值异常检测数据可以不做监督二分类，而使用常规异常检测：
+
+```bash
+python main.py \
+  --stage finetune \
+  --model_arch time_only \
+  --finetune_data_ids M01 \
+  --finetune_task anomaly_detection \
+  --ad_scorer knn \
+  --ad_knn_k 1 \
+  --ad_normal_label 0 \
+  --ad_threshold best_f1
+```
+
+该路径不训练分类头；它会提取 train split 中 `y == ad_normal_label` 的正常特征，
+然后在 val/test 上用 frozen feature scorer 计算 anomaly score。默认
+`--ad_scorer knn --ad_knn_k 1` 使用最近正常样本距离；也可以设为
+`--ad_scorer mahalanobis` 拟合单高斯正常分布。
+如果希望 encoder 参与训练，可以使用 `--ad_scorer svdd`，它只用正常样本
+做 one-class center loss 微调，最后用到中心的距离作为 anomaly score。
+`--ad_threshold best_f1` 使用 val 标签选择阈值；`--ad_threshold quantile`
+使用 train normal score 的 `--ad_quantile` 分位数作为阈值。
 
 ## 预训练正样本
 

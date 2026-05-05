@@ -18,6 +18,7 @@ def run_core_lines(args):
         "distributed: %s" % bool(getattr(args, "distributed", False)),
         "world_size: %d" % int(getattr(args, "world_size", 1)),
         "pretrain_method: %s" % args.pretrain_method,
+        "finetune_task: %s" % getattr(args, "finetune_task", "classification"),
         "mae_mask_ratio: %.8g" % float(getattr(args, "mae_mask_ratio", 0.0)),
         "mae_decoder_embed_dim: %d" % int(getattr(args, "mae_decoder_embed_dim", 0)),
         "mae_decoder_depth: %d" % int(getattr(args, "mae_decoder_depth", 0)),
@@ -31,6 +32,10 @@ def run_core_lines(args):
     ]
     if args.model_arch in ["time_only", "timefreq"]:
         lines.append("time_patch_seconds: %.8g" % args.time_patch_seconds)
+        lines.append(
+            "time_patch_aggregation: %s"
+            % getattr(args, "time_patch_aggregation", "rbf")
+        )
         lines.append("time_transformer_layers: %d" % args.time_transformer_layers)
     if args.model_arch in ["freq_only", "timefreq"]:
         lines.append("freq_max_bins: %d" % args.freq_max_bins)
@@ -45,6 +50,13 @@ def run_core_lines(args):
         lines.append("stft_transformer_layers: %d" % args.stft_transformer_layers)
     if args.model_arch == "unifault":
         lines.append("unifault_resample_len: %d" % args.unifault_resample_len)
+    if getattr(args, "finetune_task", "classification") == "anomaly_detection":
+        lines.append("ad_scorer: %s" % getattr(args, "ad_scorer", "mahalanobis"))
+        lines.append("ad_knn_k: %d" % int(getattr(args, "ad_knn_k", 1)))
+        lines.append("ad_normal_label: %d" % int(getattr(args, "ad_normal_label", 0)))
+        lines.append("ad_threshold: %s" % getattr(args, "ad_threshold", "best_f1"))
+        lines.append("ad_quantile: %.8g" % float(getattr(args, "ad_quantile", 0.99)))
+        lines.append("ad_covariance_reg: %.8g" % float(getattr(args, "ad_covariance_reg", 1e-4)))
     return lines
 
 

@@ -412,6 +412,9 @@ def make_run_dirs(args, pretrain_data_ids, finetune_data_ids):
     detail_tags = []
     if args.model_arch in ["time_only", "timefreq"]:
         detail_tags.append("tp%s" % safe_tag("%g" % args.time_patch_seconds))
+        detail_tags.append(
+            "ta%s" % safe_tag(getattr(args, "time_patch_aggregation", "rbf"))
+        )
     if args.model_arch in ["freq_only", "timefreq"]:
         detail_tags.append("fb%d" % args.freq_max_bins)
     if args.model_arch == "unifault":

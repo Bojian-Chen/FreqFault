@@ -46,8 +46,8 @@ def build_parser():
         # default=['CWRU', 'FEMTO', 'HITSM_self_built', 'HITSM_SpectraQuest', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'PU', 'TORINO_FD', 'UO', 'XJTUSY','mixed'],
         # default=['CWRU', 'FEMTO', 'HITSM_self_built', 'HITSM_SpectraQuest', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'PU', 'TORINO_FD', 'UO', 'XJTUSY'],
         # default=['CWRU_12k','CWRU_48K', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23', 'JNU','FEMTO','SEU','HUST24'],
-        default=['CWRU_12k','CWRU_48k', 'DIRG', 'XJTU','SEU', 'HUST24', 'FEMTO'],
-        # default  = ['CWRU_12k','CWRU_48K', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23','FEMTO','HUST24'],
+        # default=['CWRU_12k','CWRU_48k', 'DIRG', 'XJTU','SEU', 'HUST24', 'FEMTO'],
+        default  = ['CWRU_12k','CWRU_48K', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23','FEMTO','HUST24'],
         help="Dataset folders under pretrain_data_dir. Empty means auto-detect all.",
     )
     parser.add_argument(
@@ -60,7 +60,7 @@ def build_parser():
     parser.add_argument(
         "--model_arch",
         choices=["unifault", "time_only", "freq_only", "timefreq", "stft_vit"],
-        default="freq_only",
+        default="timefreq",
         help=(
             "Backbone architecture: unifault, time_only, freq_only, "
             "timefreq, or stft_vit."
@@ -129,7 +129,17 @@ def build_parser():
         default=0.005,
         help=(
             "time_only/timefreq: physical duration of each time-domain token "
-            "before RBF aggregation."
+            "before patch-internal aggregation."
+        ),
+    )
+    parser.add_argument(
+        "--time_patch_aggregation",
+        choices=["rbf", "attention"],
+        default="attention",
+        help=(
+            "time_only/timefreq: aggregation method inside each physical time "
+            "patch. rbf keeps continuous kernel aggregation; attention uses a "
+            "masked learnable-query attention over points in the patch."
         ),
     )
     parser.add_argument(
@@ -216,7 +226,7 @@ def build_parser():
     parser.add_argument(
         "--pretrain_method",
         choices=["mae", "contrastive"],
-        default="mae",
+        default="contrastive",
         help=(
             "Pretraining objective. MAE supports unifault/time_only/freq_only/stft_vit; "
             "timefreq supports contrastive only."
@@ -260,6 +270,60 @@ def build_parser():
             "Batch size for fine-tuning val/test. Use 0 to reuse "
             "finetune_batch_size."
         ),
+    )
+    parser.add_argument(
+        "--finetune_task",
+        choices=["classification", "anomaly_detection"],
+        default="classification",
+        help=(
+            "Fine-tuning task. classification keeps supervised CE training; "
+            "anomaly_detection fits a frozen-feature anomaly detector using "
+            "train samples whose label equals ad_normal_label."
+        ),
+    )
+    parser.add_argument(
+        "--ad_scorer",
+        choices=["mahalanobis", "knn", "svdd"],
+        default="svdd",
+        help=(
+            "anomaly_detection only: scoring head on features. "
+            "mahalanobis fits one Gaussian normal model; knn uses distance to "
+            "nearest train-normal features; svdd fine-tunes the encoder with "
+            "normal-only center loss."
+        ),
+    )
+    parser.add_argument(
+        "--ad_knn_k",
+        type=int,
+        default=1,
+        help="anomaly_detection only: number of nearest normal features for KNN scoring.",
+    )
+    parser.add_argument(
+        "--ad_normal_label",
+        type=int,
+        default=0,
+        help="anomaly_detection only: label treated as normal during fitting.",
+    )
+    parser.add_argument(
+        "--ad_threshold",
+        choices=["best_f1", "quantile"],
+        default="best_f1",
+        help=(
+            "anomaly_detection only: choose decision threshold from validation "
+            "best-F1 or train-normal score quantile."
+        ),
+    )
+    parser.add_argument(
+        "--ad_quantile",
+        type=float,
+        default=0.99,
+        help="anomaly_detection only: train-normal score quantile for threshold.",
+    )
+    parser.add_argument(
+        "--ad_covariance_reg",
+        type=float,
+        default=1e-4,
+        help="anomaly_detection only: diagonal regularization for covariance inverse.",
     )
     parser.add_argument("--pretrain_epochs", type=int, default=5)
     parser.add_argument("--finetune_epochs", type=int, default=200)
@@ -340,7 +404,7 @@ def build_parser():
 
     # Checkpoint, output, and runtime settings.
     parser.add_argument("--pretrained_path", type=str, 
-                        # default="log/TPFFT/all_tiny_pre_CWRU_12k-CWRU_48k-DIRG-XJTU-SEU-HUST24-FEMTO_ft_PU_20260502_175122/pretrain/best_pretrain.pt"
+                        # default="log/TPFFT/freq_only/all_freq_only_tiny_fb600_pre_CWRU_12k-CWRU_48k-DIRG-XJTU-SEU-HUST24-FEMTO_ft_PU_20260503_220537/pretrain/best_pretrain.pt"
                         default=""
                         )
     parser.add_argument("--output_dir", type=str, default="log/TPFFT")
