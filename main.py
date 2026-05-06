@@ -47,14 +47,16 @@ def build_parser():
         # default=['CWRU', 'FEMTO', 'HITSM_self_built', 'HITSM_SpectraQuest', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'PU', 'TORINO_FD', 'UO', 'XJTUSY','mixed'],
         # default=['CWRU', 'FEMTO', 'HITSM_self_built', 'HITSM_SpectraQuest', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'PU', 'TORINO_FD', 'UO', 'XJTUSY'],
         # default=['CWRU_12k','CWRU_48K', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23', 'JNU','FEMTO','SEU','HUST24'],
-        # default=['CWRU_12k','CWRU_48k', 'DIRG', 'XJTU','SEU', 'HUST24', 'FEMTO'],
-        default  = ['CWRU_12k','CWRU_48k', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23','FEMTO','HUST24', 'HUST_gear', 'MFPT_sr48828', 'MFPT_sr97656', 'HIT23'],
+        default=['CWRU_12k','CWRU_48k', 'DIRG', 'XJTU','SEU', 'HUST24', 'FEMTO'],
+        # default  = ['CWRU_12k','CWRU_48k', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23','FEMTO','HUST24', 'HUST_gear', 'MFPT_sr48828', 'MFPT_sr97656', 'HIT23'],
+        # default  = ['CWRU_12k','CWRU_48k', 'DIRG'],
         help="Dataset folders under pretrain_data_dir. Empty means auto-detect all.",
     )
     parser.add_argument(
         "--finetune_data_ids",
         nargs="*",
-        default=['PU','JNU', 'SEU_Bearing', 'SEU_Gear', 'SDUST_Bearing_2channel', 'SUDST_Gear_2channel', 'WT'],
+        default=['PU','JNU', 'SEU_Bearing', 'SEU_Gear', 'SDUST_Bearing_2channel', 'SDUST_Gear_2channel', 'WT'],
+        # default= ['SDUST_Gear_2channel', 'WT'],
         help="Dataset folders under finetune_data_dir. Empty means auto-detect all.",
     )
     # Backbone model configuration.
@@ -139,13 +141,13 @@ def build_parser():
         help="Contrastive only: NT-Xent temperature.",
     )
 
-    # Time-branch configuration, used by time_only and timefreq.
+    # Time-branch configuration. timefreq uses the separate local patch length below.
     parser.add_argument(
         "--time_patch_seconds",
         type=float,
-        default=0.02,
+        default=0.005,
         help=(
-            "time_only/timefreq: physical duration of each time-domain token "
+            "time_only: physical duration of each time-domain token "
             "before patch-internal aggregation."
         ),
     )
@@ -166,10 +168,16 @@ def build_parser():
         help="time_only/timefreq: number of Transformer layers in the time branch.",
     )
     parser.add_argument(
+        "--timefreq_patch_seconds",
+        type=float,
+        default=0.02,
+        help="timefreq: physical length of each local time-frequency patch.",
+    )
+    parser.add_argument(
         "--timefreq_patch_stride_seconds",
         type=float,
         default=0.01,
-        help="timefreq: physical stride between overlapping local time-frequency patches.",
+        help="timefreq: physical stride between local time-frequency patches.",
     )
     parser.add_argument(
         "--timefreq_freq_max_hz",
@@ -183,14 +191,8 @@ def build_parser():
         default=120,
         help="timefreq: fixed number of non-DC FFT bins per local frequency patch.",
     )
-    parser.add_argument(
-        "--timefreq_global_loss_weight",
-        type=float,
-        default=0.25,
-        help="timefreq: auxiliary whole-sample time-frequency contrastive loss weight.",
-    )
 
-    # Frequency-branch configuration, used by freq_only.
+    # Frequency-branch configuration. timefreq computes per-patch FFTs internally.
     parser.add_argument(
         "--freq_max_bins",
         type=int,

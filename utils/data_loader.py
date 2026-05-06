@@ -59,27 +59,6 @@ class FFTMagnitude:
         return torch.fft.rfft(x.float(), dim=-1).abs().contiguous()
 
 
-class TimeFrequencyPair:
-    def __init__(self, time_normalize=None, freq_normalize=None):
-        self.time_normalize = time_normalize
-        self.freq_normalize = freq_normalize
-        self.fft = FFTMagnitude()
-
-    def __call__(self, x):
-        time_x = x
-        if self.time_normalize is not None:
-            time_x = self.time_normalize(time_x)
-
-        freq_x = self.fft(x)
-        if self.freq_normalize is not None:
-            freq_x = self.freq_normalize(freq_x)
-
-        return {
-            "time_x": time_x.contiguous(),
-            "freq_x": freq_x.contiguous(),
-        }
-
-
 def parse_float_list(value):
     if isinstance(value, (list, tuple)):
         return [float(item) for item in value]
@@ -282,8 +261,6 @@ def build_base_transform(target_seq_len=0, input_domain="time"):
     transforms = [ToChannelFirst()]
     if input_domain == "fft_mag":
         transforms.append(FFTMagnitude())
-    elif input_domain == "timefreq":
-        transforms.append(TimeFrequencyPair())
     elif input_domain == "time":
         transforms.append(ResampleLength(target_seq_len))
     elif input_domain == "time_masked":
@@ -324,15 +301,6 @@ def build_transform(data_normalize="none", augment_methods=None,
             shift_ratio=shift_ratio,
             probability=augment_probability,
         ))
-    if input_domain == "timefreq":
-        time_stats = dataset_stats.get("time") if isinstance(dataset_stats, dict) else None
-        freq_stats = dataset_stats.get("freq") if isinstance(dataset_stats, dict) else None
-        transforms.append(TimeFrequencyPair(
-            time_normalize=_build_normalizer(data_normalize, time_stats),
-            freq_normalize=_build_normalizer(data_normalize, freq_stats),
-        ))
-        return ComposeTransforms(transforms)
-
     if input_domain == "stft":
         transforms.append(STFTSpectrogram(
             window_seconds=window_seconds,
@@ -564,20 +532,6 @@ def compute_dataset_stats(data_paths, data_normalize="none", target_seq_len=0,
         return None
     if len(data_paths) == 0:
         raise ValueError("data_paths is empty")
-
-    if input_domain == "timefreq":
-        return {
-            "time": _compute_stats_for_transform(
-                data_paths,
-                data_normalize,
-                ToChannelFirst(),
-            ),
-            "freq": _compute_stats_for_transform(
-                data_paths,
-                data_normalize,
-                ComposeTransforms([ToChannelFirst(), FFTMagnitude()]),
-            ),
-        }
 
     base_transform = build_base_transform(
         target_seq_len=target_seq_len,
@@ -899,63 +853,6 @@ def pad_frequency_collate(batch, max_freq_bins=600):
 
     return {
         "freq_x": torch.stack(padded_xs, dim=0),
-        "freq_mask": torch.stack(freq_masks, dim=0),
-        "y": y,
-    }
-
-
-def pad_timefreq_collate(batch, max_freq_bins=600):
-    xs = [item[0] for item in batch]
-    ys = [item[1] for item in batch]
-
-    max_time_len = max(int(x["time_x"].shape[-1]) for x in xs)
-    max_freq_bins = int(max_freq_bins)
-    if max_freq_bins > 0:
-        freq_output_len = max_freq_bins
-    else:
-        freq_output_len = max(max(0, int(x["freq_x"].shape[-1]) - 1) for x in xs)
-    padded_time_xs = []
-    padded_freq_xs = []
-    time_masks = []
-    freq_masks = []
-
-    for x in xs:
-        time_x = x["time_x"]
-        freq_x = x["freq_x"]
-
-        valid_time_len = int(time_x.shape[-1])
-        if valid_time_len < max_time_len:
-            time_x = F.pad(time_x, (0, max_time_len - valid_time_len))
-        padded_time_xs.append(time_x)
-
-        time_mask = torch.zeros(max_time_len, dtype=torch.bool)
-        time_mask[:valid_time_len] = True
-        time_masks.append(time_mask)
-
-        valid_freq_len = int(freq_x.shape[-1])
-        if valid_freq_len > 0:
-            freq_x = freq_x[..., 1:]
-            valid_freq_len -= 1
-        valid_freq_len = min(valid_freq_len, freq_output_len)
-        freq_x = freq_x[..., :valid_freq_len]
-        if valid_freq_len < freq_output_len:
-            freq_x = F.pad(freq_x, (0, freq_output_len - valid_freq_len))
-        padded_freq_xs.append(freq_x)
-
-        freq_mask = torch.zeros(freq_output_len, dtype=torch.bool)
-        freq_mask[:valid_freq_len] = True
-        freq_masks.append(freq_mask)
-
-    y0 = ys[0]
-    if torch.is_tensor(y0):
-        y = torch.stack(ys, dim=0)
-    else:
-        y = torch.as_tensor(ys)
-
-    return {
-        "time_x": torch.stack(padded_time_xs, dim=0),
-        "time_mask": torch.stack(time_masks, dim=0),
-        "freq_x": torch.stack(padded_freq_xs, dim=0),
         "freq_mask": torch.stack(freq_masks, dim=0),
         "y": y,
     }

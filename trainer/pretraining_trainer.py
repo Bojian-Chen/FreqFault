@@ -95,27 +95,6 @@ def _compute_loss(args, model, criterion, x, freq_mask=None):
             instance2 = torch.cat(dist_nn.all_gather(instance2), dim=0)
         return criterion(cluster1, instance1, cluster2, instance2)
 
-    if args.pretrain_method == "contrastive" and getattr(args, "model_arch", "unifault") == "timefreq":
-        if is_distributed():
-            local_time, local_freq, global_time, global_freq = model(x)
-        else:
-            local_time, local_freq, global_time, global_freq = model.cl_pretrain(x)
-        if is_distributed():
-            local_time = torch.cat(dist_nn.all_gather(local_time), dim=0)
-            local_freq = torch.cat(dist_nn.all_gather(local_freq), dim=0)
-            global_time = torch.cat(dist_nn.all_gather(global_time), dim=0)
-            global_freq = torch.cat(dist_nn.all_gather(global_freq), dim=0)
-        if local_time.ndim == 3:
-            local_losses = [
-                criterion(local_time[:, patch_id, :], local_freq[:, patch_id, :])
-                for patch_id in range(local_time.size(1))
-            ]
-            local_loss = torch.stack(local_losses).mean()
-        else:
-            local_loss = criterion(local_time, local_freq)
-        global_loss = criterion(global_time, global_freq)
-        return local_loss + float(getattr(args, "timefreq_global_loss_weight", 0.25)) * global_loss
-
     if is_distributed():
         z1, z2 = model(x)
     else:

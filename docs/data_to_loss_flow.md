@@ -228,15 +228,10 @@ Transform/collate：
 ```text
 x [C, L]
 -> optional train augmentation
--> TimeFrequencyPair
-   -> time_x [C, L]
-   -> freq_x [C, F] = abs(rfft(x))
--> pad_timefreq_collate
+-> normalization
+-> pad_time_collate
    -> time_x [B, C, max_L]
    -> time_mask [B, max_L]
-   -> drop 0Hz/DC bin
-   -> freq_x [B, C, freq_max_bins]
-   -> freq_mask [B, freq_max_bins]
 ```
 
 预训练：
@@ -244,14 +239,19 @@ x [C, L]
 ```text
 contrastive only:
 time_x/time_mask
--> ContinuousTimeTokenizer
+-> local 0.02s/0.01s time patches
    -> patch 内 --time_patch_aggregation {rbf,attention}
 -> time encoder
 -> time_feature [B, D]
 -> time_projector
 -> z_time [B, contrastive_projection_dim]
 
-freq_x/freq_mask
+time_x/time_mask
+-> local 0.02s/0.01s time patches
+-> per-patch FFT
+   -> drop 0Hz/DC
+   -> true log-Hz positional encoding
+   -> keep <=6000Hz as 120 bins
 -> freq encoder
 -> freq_feature [B, D]
 -> freq_projector
@@ -266,8 +266,8 @@ NTXentLoss(z_time, z_freq)
 微调：
 
 ```text
-time_x/time_mask -> time encoder -> time_feature [B, D]
-freq_x/freq_mask -> freq encoder -> freq_feature [B, D]
+time_x/time_mask -> local time patches -> time encoder -> time_feature [B, D]
+time_x/time_mask -> local FFT patches -> freq encoder -> freq_feature [B, D]
 [time_feature, freq_feature] -> concat [B, 2D]
 -> dual-branch classifier
 -> logits [B, num_classes]

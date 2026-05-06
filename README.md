@@ -15,7 +15,7 @@
 unifault  -> ResampleLength(unifault_resample_len)
 time_only -> time_x, time_mask, y
 freq_only -> freq_x, freq_mask, y
-timefreq  -> time_x, time_mask, y；模型内部按局部 time patch 计算对齐 FFT patch
+timefreq  -> time_x, time_mask, y；模型内部切局部时间 patch 并逐 patch FFT
 stft_vit  -> stft_x, stft_bin_mask, stft_band_mask, stft_freqs, y
 TF-ProFM  -> ResampleLength(tf_profm_input_len=2048)
 ```
@@ -92,15 +92,18 @@ UniFault only:
   --unifault_resample_len
   --unifault_patch_size
 
-time_only/timefreq:
+time_only:
   --time_patch_seconds
   --time_transformer_layers
 
 timefreq:
+  --timefreq_patch_seconds
   --timefreq_patch_stride_seconds
   --timefreq_freq_max_hz
   --timefreq_freq_bins
-  --timefreq_global_loss_weight
+  --time_patch_aggregation
+  --time_transformer_layers
+  --freq_transformer_layers
 
 freq_only:
   --freq_max_bins
@@ -151,12 +154,12 @@ train data augmentation:
 --window_seconds 0.1
 --unifault_resample_len 1024
 --unifault_patch_size 64
---time_patch_seconds 0.02
+--time_patch_seconds 0.005
 --time_patch_aggregation {rbf,attention}
+--timefreq_patch_seconds 0.02
 --timefreq_patch_stride_seconds 0.01
 --timefreq_freq_max_hz 6000
 --timefreq_freq_bins 120
---timefreq_global_loss_weight 0.25
 --freq_max_bins 600
 --freq_bin_dropout 0.05
 --time_transformer_layers 4
@@ -178,9 +181,14 @@ train data augmentation:
 ```
 
 `--contrastive_projection_dim 0` 表示使用 `model_size` 对应的默认值。  
-`--freq_max_bins` 表示 `freq_only` 保留前 N 个非 DC FFT bins；0Hz/DC bin 总是丢弃。  
-`timefreq` 使用局部 patch FFT：默认 0.02s patch、0.01s stride、丢 DC、保留到 6000Hz，
-并固定输出 120 个频率 bins，不足部分补零并 mask。
+`--freq_max_bins` 只用于 `freq_only`，表示保留前 N 个非 DC FFT bins；0Hz/DC
+bin 总是丢弃。
+
+`timefreq` 保留局部时频 patch 设计：默认对 `0.1s` 样本按 `0.02s` 长度、
+`0.01s` stride 切出 9 个重叠时间 patch；每个 patch 内部做 FFT，丢弃 0Hz/DC，
+按真实 Hz 的 log 位置编码保留到 `6000Hz`，固定为 120 个频率 bin，不足部分补零并
+mask。预训练时不再做 patch-level loss，而是分别池化全部局部时间/频率 patch token，
+用样本级时域特征和样本级频域特征做 NT-Xent 对齐。
 
 ## 预训练方法
 
@@ -195,7 +203,7 @@ contrastcluster:
   TF-ProFM
 ```
 
-`timefreq` 的预训练目标是同一样本时域/频域特征跨模态对齐，因此不支持
+`timefreq` 的预训练目标是同一样本时域/局部 FFT 频域特征跨模态对齐，因此不支持
 `--pretrain_method mae`；做 MAE 消融时使用 `time_only` 或 `freq_only`。
 
 ## 异常检测微调
@@ -233,7 +241,7 @@ freq_only:
   freq augment view1 <-> freq augment view2
 
 timefreq:
-  same-index local time patch <-> local FFT patch，并带 pooled whole-sample 辅助对齐
+  same-sample time feature <-> freq feature
 
 stft_vit:
   stft augment view1 <-> stft augment view2

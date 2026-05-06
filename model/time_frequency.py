@@ -409,14 +409,14 @@ class FrequencyBinTokenizer(nn.Module):
 
 
 class LocalTimeFrequencyPatchTokenizer(nn.Module):
-    """Aligned overlapping time patches with per-patch FFT bin aggregation."""
+    """Aligned local time patches and per-patch FFT tokens for sample-level pooling."""
 
     def __init__(self, args):
         super().__init__()
         self.num_channels = int(args.num_channels)
         self.embed_dim = int(args.embed_dim)
         self.window_seconds = float(args.window_seconds)
-        self.patch_seconds = float(args.time_patch_seconds)
+        self.patch_seconds = float(getattr(args, "timefreq_patch_seconds", 0.02))
         self.stride_seconds = float(getattr(args, "timefreq_patch_stride_seconds", 0.01))
         self.freq_max_hz = float(getattr(args, "timefreq_freq_max_hz", 6000.0))
         self.freq_bins = int(getattr(args, "timefreq_freq_bins", 120))
@@ -425,11 +425,11 @@ class LocalTimeFrequencyPatchTokenizer(nn.Module):
         if self.window_seconds <= 0:
             raise ValueError("window_seconds must be > 0")
         if self.patch_seconds <= 0:
-            raise ValueError("time_patch_seconds must be > 0")
+            raise ValueError("timefreq_patch_seconds must be > 0")
         if self.stride_seconds <= 0:
             raise ValueError("timefreq_patch_stride_seconds must be > 0")
         if self.patch_seconds > self.window_seconds:
-            raise ValueError("time_patch_seconds cannot exceed window_seconds for timefreq")
+            raise ValueError("timefreq_patch_seconds cannot exceed window_seconds")
         if self.freq_max_hz <= 0:
             raise ValueError("timefreq_freq_max_hz must be > 0")
         if self.freq_bins <= 0:
@@ -441,8 +441,10 @@ class LocalTimeFrequencyPatchTokenizer(nn.Module):
             )
 
         span = self.window_seconds - self.patch_seconds
-        self.num_patches = int(math.floor(span / self.stride_seconds + 1e-9)) + 1
-        self.num_patches = max(1, self.num_patches)
+        self.num_patches = max(
+            1,
+            int(math.floor(span / self.stride_seconds + 1e-9)) + 1,
+        )
 
         center = 0.5 * self.patch_seconds
         sigma = max(self.patch_seconds * 0.25, 1e-6)
@@ -471,7 +473,15 @@ class LocalTimeFrequencyPatchTokenizer(nn.Module):
         self.freq_attention_norm = nn.LayerNorm(self.embed_dim)
         self.pos_drop = nn.Dropout(p=float(args.dropout))
 
-    def _extract_time_segments(self, x, time_mask):
+    def _safe_key_padding_mask(self, token_mask):
+        key_padding_mask = ~token_mask
+        empty_rows = token_mask.sum(dim=1) == 0
+        if empty_rows.any():
+            key_padding_mask = key_padding_mask.clone()
+            key_padding_mask[empty_rows, 0] = False
+        return key_padding_mask
+
+    def _extract_segments(self, x, time_mask):
         batch_size, _, seq_len = x.shape
         if time_mask is None:
             time_mask = torch.ones(
@@ -486,9 +496,9 @@ class LocalTimeFrequencyPatchTokenizer(nn.Module):
         valid_lengths = time_mask.sum(dim=1).detach().cpu().tolist()
         segments = []
         segment_masks = []
-        segment_times = []
+        time_values = []
         sample_rates = []
-        patch_mask_values = []
+        patch_valid = []
         max_segment_len = 1
 
         for batch_id, valid_len in enumerate(valid_lengths):
@@ -497,8 +507,7 @@ class LocalTimeFrequencyPatchTokenizer(nn.Module):
             patch_len = max(2, int(round(self.patch_seconds * sample_rate)))
             dt = 1.0 / sample_rate
             for patch_id in range(self.num_patches):
-                start_seconds = float(patch_id) * self.stride_seconds
-                start = int(round(start_seconds * sample_rate))
+                start = int(round(float(patch_id) * self.stride_seconds * sample_rate))
                 end = min(start + patch_len, valid_len)
                 if start >= valid_len or end <= start:
                     segment = x.new_zeros(self.num_channels, 1)
@@ -512,12 +521,11 @@ class LocalTimeFrequencyPatchTokenizer(nn.Module):
                         device=x.device,
                         dtype=x.dtype,
                     ) * float(dt)
-                valid_points = int(segment_mask.sum().item())
-                patch_mask_values.append(valid_points >= 2)
                 segments.append(segment)
                 segment_masks.append(segment_mask)
-                segment_times.append(rel_time)
+                time_values.append(rel_time)
                 sample_rates.append(sample_rate)
+                patch_valid.append(int(segment_mask.sum().item()) >= 2)
                 max_segment_len = max(max_segment_len, int(segment.shape[-1]))
 
         num_segments = len(segments)
@@ -528,53 +536,45 @@ class LocalTimeFrequencyPatchTokenizer(nn.Module):
             device=x.device,
             dtype=torch.bool,
         )
-        time_values = x.new_zeros(num_segments, max_segment_len)
+        rel_times = x.new_zeros(num_segments, max_segment_len)
         for index, (segment, segment_mask, rel_time) in enumerate(
-            zip(segments, segment_masks, segment_times)
+            zip(segments, segment_masks, time_values)
         ):
             length = int(segment.shape[-1])
             segment_tensor[index, :length, :] = segment.transpose(0, 1)
             segment_valid[index, :length] = segment_mask
-            time_values[index, :length] = rel_time
+            rel_times[index, :length] = rel_time
 
         patch_mask = torch.as_tensor(
-            patch_mask_values,
+            patch_valid,
             device=x.device,
             dtype=torch.bool,
         ).view(batch_size, self.num_patches)
         sample_rates = x.new_tensor(sample_rates)
-        return segment_tensor, segment_valid, time_values, sample_rates, patch_mask
+        return segment_tensor, segment_valid, rel_times, sample_rates, patch_mask
 
-    def _safe_key_padding_mask(self, token_mask):
-        key_padding_mask = ~token_mask
-        empty_rows = token_mask.sum(dim=1) == 0
-        if empty_rows.any():
-            key_padding_mask = key_padding_mask.clone()
-            key_padding_mask[empty_rows, 0] = False
-        return key_padding_mask
-
-    def _encode_time_segments(self, segment_tensor, segment_valid, time_values):
+    def _encode_time_segments(self, segment_tensor, segment_valid, rel_times):
         point_features = self.time_point_proj(segment_tensor)
-        time_encoding = _sincos_from_values(
-            time_values,
+        time_pos = _sincos_from_values(
+            rel_times,
             self.embed_dim,
         ).view(segment_tensor.size(0), segment_tensor.size(1), self.embed_dim)
-        point_features = point_features + time_encoding
+        point_features = point_features + time_pos
 
         if self.patch_aggregation == "attention":
             query = self.time_query.expand(point_features.size(0), -1, -1)
-            token_values, _ = self.time_attention(
+            tokens, _ = self.time_attention(
                 query,
                 point_features,
                 point_features,
                 key_padding_mask=self._safe_key_padding_mask(segment_valid),
                 need_weights=False,
             )
-            return self.time_attention_norm(token_values.squeeze(1))
+            return self.time_attention_norm(tokens.squeeze(1))
 
         sigma = self.rbf_log_sigma.exp().clamp_min(1e-6)
         rbf_logits = -0.5 * (
-            (time_values.unsqueeze(-1) - self.rbf_center.view(1, 1, -1))
+            (rel_times.unsqueeze(-1) - self.rbf_center.view(1, 1, -1))
             / sigma.view(1, 1, -1)
         ) ** 2
         rbf_logits = rbf_logits.masked_fill(
@@ -592,14 +592,6 @@ class LocalTimeFrequencyPatchTokenizer(nn.Module):
 
     def _encode_frequency_segments(self, segment_tensor, segment_valid, sample_rates):
         num_segments = int(segment_tensor.size(0))
-        fft_len = int(segment_tensor.size(1))
-        spectra = torch.fft.rfft(
-            segment_tensor.transpose(1, 2).float(),
-            dim=-1,
-        ).abs()
-        spectra = spectra[:, :, 1:]
-        copy_bins = min(self.freq_bins, int(spectra.shape[-1]))
-
         freq_values = segment_tensor.new_zeros(num_segments, self.freq_bins, self.num_channels)
         freq_mask = torch.zeros(
             num_segments,
@@ -608,50 +600,59 @@ class LocalTimeFrequencyPatchTokenizer(nn.Module):
             dtype=torch.bool,
         )
         hz_values = segment_tensor.new_zeros(num_segments, self.freq_bins)
-        if copy_bins > 0:
-            freq_values[:, :copy_bins, :] = spectra[:, :, :copy_bins].transpose(1, 2)
+        segment_lengths = segment_valid.sum(dim=1).to(dtype=torch.long)
+
+        for segment_len in torch.unique(segment_lengths).detach().cpu().tolist():
+            segment_len = int(segment_len)
+            if segment_len < 2:
+                continue
+            segment_ids = torch.nonzero(
+                segment_lengths == segment_len,
+                as_tuple=False,
+            ).squeeze(1)
+            spectra = torch.fft.rfft(
+                segment_tensor[segment_ids, :segment_len, :].transpose(1, 2).float(),
+                dim=-1,
+            ).abs()
+            spectra = spectra[:, :, 1:]
+            copy_bins = min(self.freq_bins, int(spectra.shape[-1]))
+            if copy_bins <= 0:
+                continue
+            freq_values[segment_ids, :copy_bins, :] = spectra[:, :, :copy_bins].transpose(1, 2)
             bin_ids = torch.arange(
                 1,
                 copy_bins + 1,
                 device=segment_tensor.device,
                 dtype=segment_tensor.dtype,
             )
-            hz = sample_rates.to(device=segment_tensor.device, dtype=segment_tensor.dtype).unsqueeze(1)
-            hz = hz * bin_ids.unsqueeze(0) / float(max(fft_len, 1))
+            hz = sample_rates.to(
+                device=segment_tensor.device,
+                dtype=segment_tensor.dtype,
+            )[segment_ids].unsqueeze(1)
+            hz = hz * bin_ids.unsqueeze(0) / float(segment_len)
             valid_bins = hz <= self.freq_max_hz
-            valid_segments = segment_valid.sum(dim=1).unsqueeze(1) >= 2
-            valid_bins = valid_bins & valid_segments
-            freq_mask[:, :copy_bins] = valid_bins
-            hz_values[:, :copy_bins] = hz
-
-        freq_values = torch.log1p(freq_values)
-        valid_weights = freq_mask.unsqueeze(-1).to(dtype=freq_values.dtype)
-        valid_count = valid_weights.sum(dim=1, keepdim=True).clamp_min(1.0)
-        freq_mean = (freq_values * valid_weights).sum(dim=1, keepdim=True) / valid_count
-        freq_var = (
-            ((freq_values - freq_mean) ** 2) * valid_weights
-        ).sum(dim=1, keepdim=True) / valid_count
-        freq_values = (freq_values - freq_mean) / freq_var.sqrt().clamp_min(1e-6)
+            freq_mask[segment_ids, :copy_bins] = valid_bins
+            hz_values[segment_ids, :copy_bins] = hz
         freq_values = freq_values.masked_fill(~freq_mask.unsqueeze(-1), 0.0)
 
         bin_features = self.freq_bin_proj(freq_values)
         pos_values = torch.log1p(hz_values.clamp_min(0.0)) / math.log1p(self.freq_max_hz)
         pos_values = pos_values * max(1, self.freq_bins - 1)
-        bin_features = bin_features + _sincos_from_values(
+        freq_pos = _sincos_from_values(
             pos_values,
             self.embed_dim,
         ).view(num_segments, self.freq_bins, self.embed_dim)
-        bin_features = bin_features.masked_fill(~freq_mask.unsqueeze(-1), 0.0)
+        bin_features = (bin_features + freq_pos).masked_fill(~freq_mask.unsqueeze(-1), 0.0)
 
         query = self.freq_query.expand(num_segments, -1, -1)
-        token_values, _ = self.freq_attention(
+        tokens, _ = self.freq_attention(
             query,
             bin_features,
             bin_features,
             key_padding_mask=self._safe_key_padding_mask(freq_mask),
             need_weights=False,
         )
-        return self.freq_attention_norm(token_values.squeeze(1))
+        return self.freq_attention_norm(tokens.squeeze(1))
 
     def forward(self, x, time_mask=None):
         if x.ndim != 3:
@@ -663,14 +664,14 @@ class LocalTimeFrequencyPatchTokenizer(nn.Module):
                 % (num_channels, self.num_channels)
             )
 
-        segments, segment_valid, time_values, sample_rates, patch_mask = (
-            self._extract_time_segments(x, time_mask)
+        segments, segment_valid, rel_times, sample_rates, patch_mask = (
+            self._extract_segments(x, time_mask)
         )
-        time_tokens = self._encode_time_segments(segments, segment_valid, time_values)
+        time_tokens = self._encode_time_segments(segments, segment_valid, rel_times)
         freq_tokens = self._encode_frequency_segments(segments, segment_valid, sample_rates)
-
         time_tokens = time_tokens.view(batch_size, self.num_patches, self.embed_dim)
         freq_tokens = freq_tokens.view(batch_size, self.num_patches, self.embed_dim)
+
         positions = torch.arange(
             self.num_patches,
             device=x.device,
@@ -877,7 +878,7 @@ class TimeFrequencyBackbone(nn.Module, TimeFrequencyFeatureMixin):
         self.num_classes = int(args.num_classes)
 
         branch_args = _single_channel_args(args)
-        self.patch_tokenizer = LocalTimeFrequencyPatchTokenizer(branch_args)
+        self.local_tokenizer = LocalTimeFrequencyPatchTokenizer(branch_args)
         time_layers = int(getattr(args, "time_transformer_layers", args.depth))
         freq_layers = int(getattr(args, "freq_transformer_layers", args.depth))
         self.time_encoder = _make_transformer_encoder(
@@ -905,8 +906,8 @@ class TimeFrequencyBackbone(nn.Module, TimeFrequencyFeatureMixin):
             raise TypeError("timefreq expects a dict batch from pad_time_collate")
         return batch["time_x"], batch.get("time_mask")
 
-    def _encode_patch_features(self, time_x, time_mask=None):
-        time_tokens, freq_tokens, patch_mask = self.patch_tokenizer(
+    def _encode_local_features(self, time_x, time_mask=None):
+        time_tokens, freq_tokens, patch_mask = self.local_tokenizer(
             time_x,
             time_mask=time_mask,
         )
@@ -920,24 +921,9 @@ class TimeFrequencyBackbone(nn.Module, TimeFrequencyFeatureMixin):
             freq_tokens,
             patch_mask,
         )
-        return time_tokens, freq_tokens, patch_mask
-
-    def _mean_channel_sequence(self, features, batch_size, num_channels):
-        features = features.view(
-            batch_size,
-            num_channels,
-            self.patch_tokenizer.num_patches,
-            self.embed_dim,
-        )
-        return features.mean(dim=1)
-
-    def _mean_channel_mask(self, patch_mask, batch_size, num_channels):
-        patch_mask = patch_mask.view(
-            batch_size,
-            num_channels,
-            self.patch_tokenizer.num_patches,
-        )
-        return patch_mask.any(dim=1)
+        time_feature = _masked_mean(time_tokens, patch_mask)
+        freq_feature = _masked_mean(freq_tokens, patch_mask)
+        return time_feature, freq_feature
 
     def forward(self, batch):
         time_x, time_mask = self._unpack(batch)
@@ -945,15 +931,12 @@ class TimeFrequencyBackbone(nn.Module, TimeFrequencyFeatureMixin):
             time_x,
             time_mask,
         )
-        time_tokens, freq_tokens, patch_mask = self._encode_patch_features(
+        time_feature, freq_feature = self._encode_local_features(
             time_x,
             time_mask=time_mask,
         )
-        time_tokens = self._mean_channel_sequence(time_tokens, batch_size, num_channels)
-        freq_tokens = self._mean_channel_sequence(freq_tokens, batch_size, num_channels)
-        patch_mask = self._mean_channel_mask(patch_mask, batch_size, num_channels)
-        time_feature = _masked_mean(time_tokens, patch_mask)
-        freq_feature = _masked_mean(freq_tokens, patch_mask)
+        time_feature = _mean_channel_features(time_feature, batch_size, num_channels)
+        freq_feature = _mean_channel_features(freq_feature, batch_size, num_channels)
         return torch.cat([time_feature, freq_feature], dim=1)
 
     def predict(self, features):
@@ -970,24 +953,12 @@ class TimeFrequencyBackbone(nn.Module, TimeFrequencyFeatureMixin):
             time_x,
             time_mask,
         )
-        time_tokens, freq_tokens, patch_mask = self._encode_patch_features(
+        time_feature, freq_feature = self._encode_local_features(
             time_x,
             time_mask=time_mask,
         )
-        time_tokens = self._mean_channel_sequence(time_tokens, batch_size, num_channels)
-        freq_tokens = self._mean_channel_sequence(freq_tokens, batch_size, num_channels)
-        patch_mask = self._mean_channel_mask(patch_mask, batch_size, num_channels)
-
-        global_time = _masked_mean(time_tokens, patch_mask)
-        global_freq = _masked_mean(freq_tokens, patch_mask)
-
-        local_time = self.time_projector(time_tokens)
-        local_freq = self.freq_projector(freq_tokens)
-        global_time = self.time_projector(global_time)
-        global_freq = self.freq_projector(global_freq)
-        return (
-            F.normalize(local_time, dim=-1),
-            F.normalize(local_freq, dim=-1),
-            F.normalize(global_time, dim=1),
-            F.normalize(global_freq, dim=1),
-        )
+        time_feature = _mean_channel_features(time_feature, batch_size, num_channels)
+        freq_feature = _mean_channel_features(freq_feature, batch_size, num_channels)
+        z_time = self.time_projector(time_feature)
+        z_freq = self.freq_projector(freq_feature)
+        return F.normalize(z_time, dim=1), F.normalize(z_freq, dim=1)
