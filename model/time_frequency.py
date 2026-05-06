@@ -623,6 +623,15 @@ class LocalTimeFrequencyPatchTokenizer(nn.Module):
             valid_bins = valid_bins & valid_segments
             freq_mask[:, :copy_bins] = valid_bins
             hz_values[:, :copy_bins] = hz
+
+        freq_values = torch.log1p(freq_values)
+        valid_weights = freq_mask.unsqueeze(-1).to(dtype=freq_values.dtype)
+        valid_count = valid_weights.sum(dim=1, keepdim=True).clamp_min(1.0)
+        freq_mean = (freq_values * valid_weights).sum(dim=1, keepdim=True) / valid_count
+        freq_var = (
+            ((freq_values - freq_mean) ** 2) * valid_weights
+        ).sum(dim=1, keepdim=True) / valid_count
+        freq_values = (freq_values - freq_mean) / freq_var.sqrt().clamp_min(1e-6)
         freq_values = freq_values.masked_fill(~freq_mask.unsqueeze(-1), 0.0)
 
         bin_features = self.freq_bin_proj(freq_values)
@@ -972,13 +981,13 @@ class TimeFrequencyBackbone(nn.Module, TimeFrequencyFeatureMixin):
         global_time = _masked_mean(time_tokens, patch_mask)
         global_freq = _masked_mean(freq_tokens, patch_mask)
 
-        local_time = self.time_projector(time_tokens.reshape(-1, self.embed_dim))
-        local_freq = self.freq_projector(freq_tokens.reshape(-1, self.embed_dim))
+        local_time = self.time_projector(time_tokens)
+        local_freq = self.freq_projector(freq_tokens)
         global_time = self.time_projector(global_time)
         global_freq = self.freq_projector(global_freq)
         return (
-            F.normalize(local_time, dim=1),
-            F.normalize(local_freq, dim=1),
+            F.normalize(local_time, dim=-1),
+            F.normalize(local_freq, dim=-1),
             F.normalize(global_time, dim=1),
             F.normalize(global_freq, dim=1),
         )
