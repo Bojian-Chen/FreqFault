@@ -29,39 +29,39 @@ def build_parser():
     parser.add_argument(
         "--pretrain_data_dir",
         type=str,
-        default="/data1/Unifault_release_v2/Unifault_release_v2/Unifault_release/dataset",
-        # default='data/Pretraining/',
+        # default="/data1/Unifault_release_v2/Unifault_release_v2/Unifault_release/dataset",
+        default='data/Pretraining/',
         help="Directory containing pretraining dataset folders or direct split files.",
     )
     parser.add_argument(
         "--finetune_data_dir",
         type=str,
-        # default="data/Finetuning",
-        default="/data1/Unifault_release_v2/Unifault_release_v2/Unifault_release/dataset",
+        default="data/Finetuning",
+        # default="/data1/Unifault_release_v2/Unifault_release_v2/Unifault_release/dataset",
         help="Directory containing fine-tuning dataset folders or direct split files.",
     )
     parser.add_argument(
         "--pretrain_data_ids",
         nargs="*",
-        default=['CWRU', 'FEMTO', 'XJTUSY', 'UO', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'HITSM_SpectraQuest', 'HITSM_self_built'],
+        # default=['CWRU', 'FEMTO', 'XJTUSY', 'UO', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'HITSM_SpectraQuest', 'HITSM_self_built'],
         # default=['CWRU', 'FEMTO', 'HITSM_self_built', 'HITSM_SpectraQuest', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'PU', 'TORINO_FD', 'UO', 'XJTUSY','mixed'],
         # default=['CWRU', 'FEMTO', 'HITSM_self_built', 'HITSM_SpectraQuest', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'PU', 'TORINO_FD', 'UO', 'XJTUSY'],
         # default=['CWRU_12k','CWRU_48K', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23', 'JNU','FEMTO','SEU','HUST24'],
         # default=['CWRU_12k','CWRU_48k', 'DIRG', 'XJTU','SEU', 'HUST24', 'FEMTO'],
-        # default  = ['CWRU_12k','CWRU_48K', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23','FEMTO','HUST24'],
+        default  = ['CWRU_12k','CWRU_48k', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23','FEMTO','HUST24', 'HUST_gear', 'MFPT_sr48828', 'MFPT_sr97656', 'HIT23'],
         help="Dataset folders under pretrain_data_dir. Empty means auto-detect all.",
     )
     parser.add_argument(
         "--finetune_data_ids",
         nargs="*",
-        default=['IMS_FD','M01','M02','M03'],
+        default=['PU','JNU', 'SEU_Bearing', 'SEU_Gear', 'SDUST_Bearing_2channel', 'SUDST_Gear_2channel', 'WT'],
         help="Dataset folders under finetune_data_dir. Empty means auto-detect all.",
     )
     # Backbone model configuration.
     parser.add_argument(
         "--model_arch",
         choices=["unifault", "time_only", "freq_only", "timefreq", "stft_vit", "TF-ProFM"],
-        default="TF-ProFM",
+        default="timefreq",
         help=(
             "Backbone architecture: unifault, time_only, freq_only, "
             "timefreq, stft_vit, or TF-ProFM."
@@ -143,7 +143,7 @@ def build_parser():
     parser.add_argument(
         "--time_patch_seconds",
         type=float,
-        default=0.005,
+        default=0.02,
         help=(
             "time_only/timefreq: physical duration of each time-domain token "
             "before patch-internal aggregation."
@@ -165,14 +165,38 @@ def build_parser():
         default=4,
         help="time_only/timefreq: number of Transformer layers in the time branch.",
     )
+    parser.add_argument(
+        "--timefreq_patch_stride_seconds",
+        type=float,
+        default=0.01,
+        help="timefreq: physical stride between overlapping local time-frequency patches.",
+    )
+    parser.add_argument(
+        "--timefreq_freq_max_hz",
+        type=float,
+        default=6000.0,
+        help="timefreq: maximum physical frequency kept inside each local FFT patch.",
+    )
+    parser.add_argument(
+        "--timefreq_freq_bins",
+        type=int,
+        default=120,
+        help="timefreq: fixed number of non-DC FFT bins per local frequency patch.",
+    )
+    parser.add_argument(
+        "--timefreq_global_loss_weight",
+        type=float,
+        default=0.25,
+        help="timefreq: auxiliary whole-sample time-frequency contrastive loss weight.",
+    )
 
-    # Frequency-branch configuration, used by freq_only and timefreq.
+    # Frequency-branch configuration, used by freq_only.
     parser.add_argument(
         "--freq_max_bins",
         type=int,
         default=600,
         help=(
-            "freq_only/timefreq: keep the first N non-DC FFT bins. "
+            "freq_only: keep the first N non-DC FFT bins. "
             "Use 0 to keep all non-DC bins in each batch."
         ),
     )
@@ -243,7 +267,7 @@ def build_parser():
     parser.add_argument(
         "--pretrain_method",
         choices=["mae", "contrastive", "contrastcluster"],
-        default="contrastcluster",
+        default="contrastive",
         help=(
             "Pretraining objective. MAE supports unifault/time_only/freq_only/stft_vit; "
             "timefreq supports contrastive only; TF-ProFM supports contrastcluster."
@@ -277,7 +301,7 @@ def build_parser():
     )
 
     # Optimization and dataloader settings.
-    parser.add_argument("--pretrain_batch_size", type=int, default=256)
+    parser.add_argument("--pretrain_batch_size", type=int, default=128)
     parser.add_argument("--finetune_batch_size", type=int, default=64)
     parser.add_argument(
         "--eval_batch_size",

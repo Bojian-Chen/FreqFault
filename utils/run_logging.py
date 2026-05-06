@@ -37,7 +37,25 @@ def run_core_lines(args):
             % getattr(args, "time_patch_aggregation", "rbf")
         )
         lines.append("time_transformer_layers: %d" % args.time_transformer_layers)
-    if args.model_arch in ["freq_only", "timefreq"]:
+    if args.model_arch == "timefreq":
+        lines.append(
+            "timefreq_patch_stride_seconds: %.8g"
+            % getattr(args, "timefreq_patch_stride_seconds", 0.01)
+        )
+        lines.append(
+            "timefreq_freq_max_hz: %.8g"
+            % getattr(args, "timefreq_freq_max_hz", 6000.0)
+        )
+        lines.append(
+            "timefreq_freq_bins: %d"
+            % int(getattr(args, "timefreq_freq_bins", 120))
+        )
+        lines.append("freq_transformer_layers: %d" % args.freq_transformer_layers)
+        lines.append(
+            "timefreq_global_loss_weight: %.8g"
+            % float(getattr(args, "timefreq_global_loss_weight", 0.25))
+        )
+    if args.model_arch == "freq_only":
         lines.append("freq_max_bins: %d" % args.freq_max_bins)
         lines.append("freq_transformer_layers: %d" % args.freq_transformer_layers)
     if args.model_arch == "stft_vit":

@@ -1,5 +1,6 @@
 import datetime
 import functools
+import hashlib
 import os
 
 from trainer.fine_tuning_trainer import train_finetuning
@@ -79,7 +80,7 @@ def configure_model_arch(args):
         if args.window_seconds <= 0:
             raise ValueError("window_seconds must be > 0 for %s" % args.model_arch)
     elif args.model_arch == "timefreq":
-        args.input_domain = "timefreq"
+        args.input_domain = "time_masked"
         if args.pretrain_method == "mae":
             raise ValueError(
                 "timefreq uses cross-modal contrastive pretraining; "
@@ -87,6 +88,16 @@ def configure_model_arch(args):
             )
         if args.time_patch_seconds <= 0:
             raise ValueError("time_patch_seconds must be > 0 for %s" % args.model_arch)
+        if args.timefreq_patch_stride_seconds <= 0:
+            raise ValueError("timefreq_patch_stride_seconds must be > 0 for %s" % args.model_arch)
+        if args.time_patch_seconds > args.window_seconds:
+            raise ValueError("time_patch_seconds cannot exceed window_seconds for %s" % args.model_arch)
+        if args.timefreq_freq_max_hz <= 0:
+            raise ValueError("timefreq_freq_max_hz must be > 0 for %s" % args.model_arch)
+        if args.timefreq_freq_bins <= 0:
+            raise ValueError("timefreq_freq_bins must be > 0 for %s" % args.model_arch)
+        if args.timefreq_global_loss_weight < 0:
+            raise ValueError("timefreq_global_loss_weight must be >= 0 for %s" % args.model_arch)
         if args.window_seconds <= 0:
             raise ValueError("window_seconds must be > 0 for %s" % args.model_arch)
     elif args.model_arch == "stft_vit":
@@ -262,6 +273,14 @@ def _data_tag(data_ids):
     return "-".join(data_ids)
 
 
+def _short_tag(value, max_length=90):
+    value = str(value)
+    if len(value) <= max_length:
+        return value
+    digest = hashlib.sha1(value.encode("utf-8")).hexdigest()[:8]
+    return "%s-%s" % (value[:max_length - 9], digest)
+
+
 def _uses_parquet(data_paths):
     return any(path.lower().endswith(".parquet") for path in data_paths)
 
@@ -427,14 +446,14 @@ def make_run_dirs(args, pretrain_data_ids, finetune_data_ids):
     timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
 
     if args.stage == "pretrain":
-        data_tag = "pre_%s" % _data_tag(pretrain_data_ids)
+        data_tag = _short_tag("pre_%s" % _data_tag(pretrain_data_ids))
     elif args.stage == "finetune":
-        data_tag = "ft_%s" % _data_tag(finetune_data_ids)
+        data_tag = _short_tag("ft_%s" % _data_tag(finetune_data_ids))
     else:
-        data_tag = "pre_%s_ft_%s" % (
+        data_tag = _short_tag("pre_%s_ft_%s" % (
             _data_tag(pretrain_data_ids),
             _data_tag(finetune_data_ids),
-        )
+        ))
 
     detail_tags = []
     if args.model_arch in ["time_only", "timefreq"]:
@@ -442,7 +461,16 @@ def make_run_dirs(args, pretrain_data_ids, finetune_data_ids):
         detail_tags.append(
             "ta%s" % safe_tag(getattr(args, "time_patch_aggregation", "rbf"))
         )
-    if args.model_arch in ["freq_only", "timefreq"]:
+    if args.model_arch == "timefreq":
+        detail_tags.append(
+            "ts%s" % safe_tag("%g" % args.timefreq_patch_stride_seconds)
+        )
+        detail_tags.append("tfhz%s" % safe_tag("%g" % args.timefreq_freq_max_hz))
+        detail_tags.append("tfb%d" % args.timefreq_freq_bins)
+        detail_tags.append(
+            "tfg%s" % safe_tag("%g" % args.timefreq_global_loss_weight)
+        )
+    if args.model_arch == "freq_only":
         detail_tags.append("fb%d" % args.freq_max_bins)
     if args.model_arch == "unifault":
         detail_tags.append("len%d" % args.unifault_resample_len)
@@ -525,14 +553,34 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
     )
     if args.model_arch in ["time_only", "freq_only", "timefreq", "stft_vit"]:
         if args.model_arch in ["time_only", "timefreq"]:
-            print(
-                "  Time branch: time_patch_seconds=%.6f layers=%d"
-                % (args.time_patch_seconds, args.time_transformer_layers)
-            )
-        if args.model_arch in ["freq_only", "timefreq"]:
+            if args.model_arch == "timefreq":
+                print(
+                    "  Time branch: patch_seconds=%.6f stride_seconds=%.6f layers=%d"
+                    % (
+                        args.time_patch_seconds,
+                        args.timefreq_patch_stride_seconds,
+                        args.time_transformer_layers,
+                    )
+                )
+            else:
+                print(
+                    "  Time branch: time_patch_seconds=%.6f layers=%d"
+                    % (args.time_patch_seconds, args.time_transformer_layers)
+                )
+        if args.model_arch == "freq_only":
             print(
                 "  Frequency branch: layers=%d drop_dc=True freq_max_bins=%d"
                 % (args.freq_transformer_layers, args.freq_max_bins)
+            )
+        if args.model_arch == "timefreq":
+            print(
+                "  Frequency branch: local_fft=True drop_dc=True max_hz=%.2f bins=%d layers=%d global_loss_weight=%.4f"
+                % (
+                    args.timefreq_freq_max_hz,
+                    args.timefreq_freq_bins,
+                    args.freq_transformer_layers,
+                    args.timefreq_global_loss_weight,
+                )
             )
         if args.model_arch == "stft_vit":
             print(
