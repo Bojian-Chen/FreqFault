@@ -401,7 +401,7 @@ def _effective_steps(loader, limit):
 
 def _freeze_pretraining_projectors(model):
     frozen = 0
-    for module_name in ["time_projector", "freq_projector", "stft_projector"]:
+    for module_name in ["time_projector", "freq_projector", "stft_projector", "instance_head", "cluster_head"]:
         module = getattr(model, module_name, None)
         if module is None:
             continue
@@ -413,7 +413,7 @@ def _freeze_pretraining_projectors(model):
 
 def _freeze_anomaly_unused_modules(model):
     frozen = 0
-    for module_name in ["time_projector", "freq_projector", "stft_projector", "classifier", "head"]:
+    for module_name in ["time_projector", "freq_projector", "stft_projector", "instance_head", "cluster_head", "classifier", "head"]:
         module = getattr(model, module_name, None)
         if module is None:
             continue

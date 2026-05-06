@@ -44,3 +44,45 @@ class NTXentLoss(nn.Module):
         labels = (labels + batch_size) % (2 * batch_size)
 
         return F.cross_entropy(logits, labels)
+
+
+class ContrastClusterLoss(nn.Module):
+    """Instance- and cluster-level contrastive loss used by TF-ProFM."""
+
+    def __init__(self, temperature=0.1, eps=1e-5):
+        super().__init__()
+        self.temperature = float(temperature)
+        self.eps = float(eps)
+
+    def _contrastive_loss(self, x_a, x_b):
+        if x_a.size(0) != x_b.size(0):
+            raise ValueError("contrastive pairs must have the same first dimension")
+        if x_a.size(0) < 1:
+            raise ValueError("contrastive pairs cannot be empty")
+
+        batch_size = x_a.size(0)
+        x_a = F.normalize(x_a.float(), p=2, dim=1, eps=self.eps)
+        x_b = F.normalize(x_b.float(), p=2, dim=1, eps=self.eps)
+        z = torch.cat([x_a, x_b], dim=0)
+        logits = torch.matmul(z, z.t()) / self.temperature
+        labels = torch.cat([
+            torch.arange(batch_size, 2 * batch_size, device=z.device),
+            torch.arange(batch_size, device=z.device),
+        ], dim=0)
+        return F.cross_entropy(logits, labels, reduction="mean")
+
+    def _cluster_loss(self, cluster_a, cluster_b):
+        contrast_loss = self._contrastive_loss(cluster_a.t(), cluster_b.t())
+
+        p_a = cluster_a.float().sum(dim=0).view(-1)
+        p_a = p_a / p_a.sum().clamp_min(self.eps)
+        p_b = cluster_b.float().sum(dim=0).view(-1)
+        p_b = p_b / p_b.sum().clamp_min(self.eps)
+        negative_entropy = (p_a * torch.log(p_a + self.eps)).sum()
+        negative_entropy = negative_entropy + (p_b * torch.log(p_b + self.eps)).sum()
+        return contrast_loss + negative_entropy
+
+    def forward(self, cluster1, instance1, cluster2, instance2):
+        instance_loss = self._contrastive_loss(instance1, instance2)
+        cluster_loss = self._cluster_loss(cluster1, cluster2)
+        return instance_loss + cluster_loss

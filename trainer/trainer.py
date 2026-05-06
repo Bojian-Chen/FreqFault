@@ -66,6 +66,8 @@ def apply_model_config(args):
 def configure_model_arch(args):
     if args.pretrain_method == "contrastive" and args.contrastive_projection_dim <= 0:
         raise ValueError("contrastive_projection_dim must be > 0 for contrastive pretraining")
+    if args.pretrain_method == "contrastcluster" and args.model_arch != "TF-ProFM":
+        raise ValueError("contrastcluster pretraining is only supported for TF-ProFM")
     if args.model_arch == "time_only":
         args.input_domain = "time_masked"
         if args.time_patch_seconds <= 0:
@@ -103,8 +105,28 @@ def configure_model_arch(args):
             raise ValueError("stft_cls_tokens must be > 0 for %s" % args.model_arch)
     elif args.model_arch == "unifault":
         args.input_domain = "time"
+    elif args.model_arch == "TF-ProFM":
+        args.input_domain = "time"
+        if args.pretrain_method not in ["contrastcluster"]:
+            raise ValueError("TF-ProFM requires --pretrain_method contrastcluster")
+        if args.tf_profm_input_len <= 0:
+            raise ValueError("tf_profm_input_len must be > 0 for TF-ProFM")
+        if args.tf_profm_patch_len <= 0:
+            raise ValueError("tf_profm_patch_len must be > 0 for TF-ProFM")
+        if args.tf_profm_num_patches <= 0:
+            raise ValueError("tf_profm_num_patches must be > 0 for TF-ProFM")
+        if args.tf_profm_patch_len > args.tf_profm_input_len:
+            raise ValueError("tf_profm_patch_len cannot exceed tf_profm_input_len")
+        if args.tf_profm_d_model % args.tf_profm_heads != 0:
+            raise ValueError("tf_profm_d_model must be divisible by tf_profm_heads")
     else:
         raise ValueError("Unsupported model_arch: %s" % args.model_arch)
+
+
+def _resample_target_len(args):
+    if args.model_arch == "TF-ProFM":
+        return int(args.tf_profm_input_len)
+    return int(args.unifault_resample_len)
 
 
 def _split_stems(split, require_targets=False):
@@ -276,7 +298,7 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
     dataset_stats = compute_dataset_stats(
         split_paths_map.get("train", []),
         data_normalize=args.data_normalize,
-        target_seq_len=args.unifault_resample_len,
+        target_seq_len=_resample_target_len(args),
         input_domain=args.input_domain,
     )
 
@@ -303,7 +325,7 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
             scale_std=args.augment_scale_std,
             shift_ratio=args.augment_shift_ratio,
             augment_probability=args.augment_probability,
-            target_seq_len=args.unifault_resample_len,
+            target_seq_len=_resample_target_len(args),
             dataset_stats=dataset_stats,
             input_domain=args.input_domain,
             window_seconds=args.window_seconds,
@@ -381,6 +403,11 @@ def infer_data_shape(args, train_loader, infer_labels=True):
             "seq_len (%d) must be divisible by unifault_patch_size (%d)"
             % (args.seq_len, args.unifault_patch_size)
         )
+    if args.model_arch == "TF-ProFM" and args.seq_len != args.tf_profm_input_len:
+        raise ValueError(
+            "seq_len (%d) must equal tf_profm_input_len (%d)"
+            % (args.seq_len, args.tf_profm_input_len)
+        )
 
 
 def _check_required_splits(dataloaders, role):
@@ -419,6 +446,10 @@ def make_run_dirs(args, pretrain_data_ids, finetune_data_ids):
         detail_tags.append("fb%d" % args.freq_max_bins)
     if args.model_arch == "unifault":
         detail_tags.append("len%d" % args.unifault_resample_len)
+    if args.model_arch == "TF-ProFM":
+        detail_tags.append("len%d" % args.tf_profm_input_len)
+        detail_tags.append("p%d" % args.tf_profm_patch_len)
+        detail_tags.append("n%d" % args.tf_profm_num_patches)
     if args.model_arch == "stft_vit":
         detail_tags.append("sw%s" % safe_tag("%g" % args.stft_window_seconds))
         detail_tags.append("ss%s" % safe_tag("%g" % args.stft_stride_seconds))
@@ -476,6 +507,10 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
     if args.model_arch == "unifault":
         input_parts.append("unifault_patch_size=%d" % args.unifault_patch_size)
         input_parts.append("unifault_resample_len=%d" % args.unifault_resample_len)
+    if args.model_arch == "TF-ProFM":
+        input_parts.append("tf_profm_input_len=%d" % args.tf_profm_input_len)
+        input_parts.append("tf_profm_patch_len=%d" % args.tf_profm_patch_len)
+        input_parts.append("tf_profm_num_patches=%d" % args.tf_profm_num_patches)
     print("  Input: %s" % " ".join(input_parts))
     print(
         "  Model: arch=%s size=%s embed_dim=%d heads=%d depth=%d contrastive_projection_dim=%d"
@@ -513,6 +548,19 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
                 )
             )
         print("  Ablation mode: %s" % args.model_arch)
+    if args.model_arch == "TF-ProFM":
+        print(
+            "  TF-ProFM: len=%d patch=%d num_patches=%d d_model=%d layers=%d heads=%d feature_dim=%d"
+            % (
+                args.tf_profm_input_len,
+                args.tf_profm_patch_len,
+                args.tf_profm_num_patches,
+                args.tf_profm_d_model,
+                args.tf_profm_layers,
+                args.tf_profm_heads,
+                args.tf_profm_feature_dim,
+            )
+        )
     print(
         "  Data transform: data_normalize=%s augment_methods=%s"
         % (
@@ -538,7 +586,11 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
         print("  Init: %s" % init_text)
     if args.model_arch == "unifault":
         print("  UniFault resample len: %s" % args.unifault_resample_len)
+    if args.model_arch == "TF-ProFM":
+        print("  TF-ProFM resample len: %s" % args.tf_profm_input_len)
     print("  Output: %s" % args.run_dir)
+    if role.startswith("Fine-tuning"):
+        print("  Fine-tune output: %s" % args.finetune_dir)
 
 
 def print_dataset_summary(role, data_dir, dataloaders):
@@ -607,6 +659,76 @@ def save_run_args(args):
     print("Saved args: %s" % args_yaml_path)
 
 
+def _finetune_subdir(root_dir, data_id, split_outputs):
+    if not split_outputs:
+        return root_dir
+    return os.path.join(root_dir, safe_tag(data_id))
+
+
+def _write_finetune_dataset_info(args, data_id, data_ids, output_dir):
+    if not is_main_process():
+        return
+    os.makedirs(output_dir, exist_ok=True)
+    write_run_info(
+        args,
+        os.path.join(output_dir, "run_info.txt"),
+        extra_lines=[
+            "finetune_dataset_id: %s" % data_id,
+            "finetune_data_ids_this_run: %s" % _format_data_ids(data_ids),
+            "finetune_output_dir: %s" % output_dir,
+        ],
+    )
+
+
+def run_finetune_for_dataset(args, device, data_id, split_outputs, pretrained_path):
+    finetune_loaders, resolved_ids = build_dataloaders(
+        args,
+        device,
+        args.finetune_data_dir,
+        [data_id],
+        require_targets=True,
+    )
+    _check_required_splits(finetune_loaders, "Fine-tuning %s" % data_id)
+    _ensure_test_split(finetune_loaders, "Fine-tuning %s" % data_id)
+
+    original_finetune_dir = args.finetune_dir
+    original_finetune_data_ids = args.finetune_data_ids
+    args.finetune_dir = _finetune_subdir(original_finetune_dir, data_id, split_outputs)
+    args.finetune_data_ids = resolved_ids
+    _write_finetune_dataset_info(args, data_id, resolved_ids, args.finetune_dir)
+    barrier()
+
+    infer_data_shape(args, finetune_loaders["train"], infer_labels=True)
+    if is_main_process():
+        print_run_summary(
+            args,
+            "Fine-tuning [%s]" % data_id,
+            finetune_loaders,
+            device,
+            args.finetune_data_dir,
+            resolved_ids,
+            init_checkpoint=pretrained_path,
+        )
+        print_dataset_summary(
+            "Fine-tuning [%s]" % data_id,
+            args.finetune_data_dir,
+            finetune_loaders,
+        )
+
+    result = train_finetuning(
+        args,
+        finetune_loaders["train"],
+        finetune_loaders["val"],
+        finetune_loaders.get("test"),
+        device,
+        pretrained_path=pretrained_path,
+    )
+
+    args.finetune_dir = original_finetune_dir
+    args.finetune_data_ids = original_finetune_data_ids
+    return result
+
+
 def run(args):
     init_distributed(args)
     try:
@@ -628,19 +750,13 @@ def run(args):
             args.pretrain_data_ids = pretrain_data_ids
             _check_required_splits(pretrain_loaders, "Pretraining")
 
-        finetune_loaders = None
         finetune_data_ids = []
         if args.stage in ["finetune", "all"]:
-            finetune_loaders, finetune_data_ids = build_dataloaders(
-                args,
-                device,
+            finetune_data_ids = _resolve_data_ids(
                 args.finetune_data_dir,
                 args.finetune_data_ids,
-                require_targets=True,
             )
             args.finetune_data_ids = finetune_data_ids
-            _check_required_splits(finetune_loaders, "Fine-tuning")
-            _ensure_test_split(finetune_loaders, "Fine-tuning")
 
         if is_main_process():
             make_run_dirs(args, pretrain_data_ids, finetune_data_ids)
@@ -685,30 +801,15 @@ def run(args):
             )
             pretrained_path = result["best_path"] or pretrained_path
 
-        if finetune_loaders is not None:
-            infer_data_shape(args, finetune_loaders["train"], infer_labels=True)
-            if is_main_process():
-                print_run_summary(
+        if args.stage in ["finetune", "all"]:
+            split_outputs = len(finetune_data_ids) > 1
+            for finetune_id in finetune_data_ids:
+                run_finetune_for_dataset(
                     args,
-                    "Fine-tuning",
-                    finetune_loaders,
                     device,
-                    args.finetune_data_dir,
-                    finetune_data_ids,
-                    init_checkpoint=pretrained_path,
+                    finetune_id,
+                    split_outputs,
+                    pretrained_path,
                 )
-                print_dataset_summary(
-                    "Fine-tuning",
-                    args.finetune_data_dir,
-                    finetune_loaders,
-                )
-            train_finetuning(
-                args,
-                finetune_loaders["train"],
-                finetune_loaders["val"],
-                finetune_loaders.get("test"),
-                device,
-                pretrained_path=pretrained_path,
-            )
     finally:
         cleanup_distributed()

@@ -13,6 +13,7 @@ from utils.distributed import is_main_process
 from utils.distributed import reduce_sum_tensor
 from utils.distributed import set_sampler_epoch
 from utils.distributed import wrap_model
+from utils.losses import ContrastClusterLoss
 from utils.losses import NTXentLoss
 from utils.model_summary import print_model_summary
 from utils.precision import autocast_context
@@ -32,6 +33,8 @@ class _PretrainDDPAdapter(nn.Module):
     def forward(self, x):
         if self.pretrain_method == "mae":
             return self.model(x)
+        if self.pretrain_method == "contrastcluster":
+            return self.model.contrastcluster_pretrain(x)
         return self.model.cl_pretrain(x)
 
 
@@ -80,6 +83,18 @@ def _compute_loss(args, model, criterion, x, freq_mask=None):
             loss, _, _ = model(x)
         return loss
 
+    if args.pretrain_method == "contrastcluster":
+        if is_distributed():
+            cluster1, instance1, cluster2, instance2 = model(x)
+        else:
+            cluster1, instance1, cluster2, instance2 = model.contrastcluster_pretrain(x)
+        if is_distributed():
+            cluster1 = torch.cat(dist_nn.all_gather(cluster1), dim=0)
+            instance1 = torch.cat(dist_nn.all_gather(instance1), dim=0)
+            cluster2 = torch.cat(dist_nn.all_gather(cluster2), dim=0)
+            instance2 = torch.cat(dist_nn.all_gather(instance2), dim=0)
+        return criterion(cluster1, instance1, cluster2, instance2)
+
     if is_distributed():
         z1, z2 = model(x)
     else:
@@ -101,7 +116,10 @@ def _run_epoch(args, model, loader, device, epoch, total_epochs,
                trainable_parameters=None):
     is_train = optimizer is not None
     model.train(is_train)
-    criterion = NTXentLoss(args.contrastive_temperature)
+    if args.pretrain_method == "contrastcluster":
+        criterion = ContrastClusterLoss(args.tf_profm_temperature)
+    else:
+        criterion = NTXentLoss(args.contrastive_temperature)
     total_loss = 0.0
     total_batches = 0
     limit = args.limit_train_batches if is_train else args.limit_val_batches
@@ -164,12 +182,16 @@ def train_pretraining(args, train_loader, val_loader, device):
             "timefreq uses cross-modal contrastive pretraining; "
             "use time_only/freq_only for MAE ablations."
         )
+    if args.pretrain_method == "contrastcluster" and getattr(args, "model_arch", "unifault") != "TF-ProFM":
+        raise ValueError("contrastcluster pretraining is only supported for TF-ProFM")
 
     if args.pretrain_method == "contrastive":
         if getattr(args, "model_arch", "unifault") in ["time_only", "freq_only", "timefreq", "stft_vit"]:
             pretrain_num_classes = 0
         else:
             pretrain_num_classes = args.contrastive_projection_dim
+    elif args.pretrain_method == "contrastcluster":
+        pretrain_num_classes = 0
     else:
         pretrain_num_classes = args.num_classes
     model = build_model(

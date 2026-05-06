@@ -7,6 +7,7 @@
 - `freq_only`：只使用当前频域分支。
 - `timefreq`：同时使用当前时域和频域分支，默认路径。
 - `stft_vit`：将时序样本转换为固定物理时间 STFT 图，按固定 Hz 频带分带后独立送入 ViT。
+- `TF-ProFM`：复现 BearingGearboxFM 论文主方法，使用随机局部频域 patch Transformer 和 ContrastCluster 预训练。
 
 `model_arch` 会自动选择内部数据流，不需要手动设置输入域：
 
@@ -16,6 +17,7 @@ time_only -> time_x, time_mask, y
 freq_only -> freq_x, freq_mask, y
 timefreq  -> time_x, time_mask, freq_x, freq_mask, y
 stft_vit  -> stft_x, stft_bin_mask, stft_band_mask, stft_freqs, y
+TF-ProFM  -> ResampleLength(tf_profm_input_len=2048)
 ```
 
 通道处理遵循 UniFault 的预训练/微调思路：
@@ -60,6 +62,15 @@ python main.py \
   --eval_batch_size 512
 ```
 
+TF-ProFM baseline 使用完整 instance + cluster 双层对比预训练：
+
+```bash
+python main.py \
+  --stage all \
+  --model_arch TF-ProFM \
+  --pretrain_method contrastcluster
+```
+
 单卡指定 GPU 1：
 
 ```bash
@@ -101,6 +112,15 @@ stft_vit only:
   --stft_cls_tokens
   --stft_transformer_layers
 
+TF-ProFM only:
+  --tf_profm_input_len
+  --tf_profm_patch_len
+  --tf_profm_num_patches
+  --tf_profm_d_model
+  --tf_profm_layers
+  --tf_profm_heads
+  --tf_profm_feature_dim
+
 contrastive only:
   --contrastive_projection_dim
   --contrastive_temperature
@@ -120,7 +140,7 @@ train data augmentation:
 ```
 
 ```text
---model_arch {unifault,time_only,freq_only,timefreq,stft_vit}
+--model_arch {unifault,time_only,freq_only,timefreq,stft_vit,TF-ProFM}
 --model_size {tiny,small,base}
 --window_seconds 0.1
 --unifault_resample_len 1024
@@ -138,7 +158,7 @@ train data augmentation:
 --stft_patch_time_frames 2
 --stft_cls_tokens 1
 --stft_transformer_layers 4
---pretrain_method {contrastive,mae}
+--pretrain_method {contrastive,mae,contrastcluster}
 --mae_mask_ratio 0.5
 --mae_decoder_embed_dim 128
 --mae_decoder_depth 2
@@ -158,6 +178,9 @@ contrastive:
 
 mae:
   unifault, time_only, freq_only, stft_vit
+
+contrastcluster:
+  TF-ProFM
 ```
 
 `timefreq` 的预训练目标是同一样本时域/频域特征跨模态对齐，因此不支持

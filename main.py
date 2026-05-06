@@ -29,41 +29,42 @@ def build_parser():
     parser.add_argument(
         "--pretrain_data_dir",
         type=str,
-        # default="/data1/Unifault_release_v2/Unifault_release_v2/Unifault_release/dataset",
-        default='data/Pretraining/',
+        default="/data1/Unifault_release_v2/Unifault_release_v2/Unifault_release/dataset",
+        # default='data/Pretraining/',
         help="Directory containing pretraining dataset folders or direct split files.",
     )
     parser.add_argument(
         "--finetune_data_dir",
         type=str,
-        default="data/Finetuning",
+        # default="data/Finetuning",
+        default="/data1/Unifault_release_v2/Unifault_release_v2/Unifault_release/dataset",
         help="Directory containing fine-tuning dataset folders or direct split files.",
     )
     parser.add_argument(
         "--pretrain_data_ids",
         nargs="*",
-        # default=['CWRU', 'FEMTO', 'XJTUSY', 'UO', 'PU', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'HITSM_SpectraQuest', 'HITSM_self_built', "M01", "M02", "M03"],
+        default=['CWRU', 'FEMTO', 'XJTUSY', 'UO', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'HITSM_SpectraQuest', 'HITSM_self_built'],
         # default=['CWRU', 'FEMTO', 'HITSM_self_built', 'HITSM_SpectraQuest', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'PU', 'TORINO_FD', 'UO', 'XJTUSY','mixed'],
         # default=['CWRU', 'FEMTO', 'HITSM_self_built', 'HITSM_SpectraQuest', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'PU', 'TORINO_FD', 'UO', 'XJTUSY'],
         # default=['CWRU_12k','CWRU_48K', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23', 'JNU','FEMTO','SEU','HUST24'],
         # default=['CWRU_12k','CWRU_48k', 'DIRG', 'XJTU','SEU', 'HUST24', 'FEMTO'],
-        default  = ['CWRU_12k','CWRU_48K', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23','FEMTO','HUST24'],
+        # default  = ['CWRU_12k','CWRU_48K', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23','FEMTO','HUST24'],
         help="Dataset folders under pretrain_data_dir. Empty means auto-detect all.",
     )
     parser.add_argument(
         "--finetune_data_ids",
         nargs="*",
-        default=['PU'],
+        default=['IMS_FD','M01','M02','M03'],
         help="Dataset folders under finetune_data_dir. Empty means auto-detect all.",
     )
     # Backbone model configuration.
     parser.add_argument(
         "--model_arch",
-        choices=["unifault", "time_only", "freq_only", "timefreq", "stft_vit"],
-        default="timefreq",
+        choices=["unifault", "time_only", "freq_only", "timefreq", "stft_vit", "TF-ProFM"],
+        default="TF-ProFM",
         help=(
             "Backbone architecture: unifault, time_only, freq_only, "
-            "timefreq, or stft_vit."
+            "timefreq, stft_vit, or TF-ProFM."
         ),
     )
     parser.add_argument(
@@ -104,6 +105,22 @@ def build_parser():
             "UniFault patch."
         ),
     )
+
+    # TF-ProFM baseline configuration.
+    parser.add_argument("--tf_profm_input_len", type=int, default=1024)
+    parser.add_argument("--tf_profm_patch_len", type=int, default=256)
+    parser.add_argument("--tf_profm_num_patches", type=int, default=16)
+    parser.add_argument("--tf_profm_d_model", type=int, default=256)
+    parser.add_argument("--tf_profm_d_ffn", type=int, default=512)
+    parser.add_argument("--tf_profm_layers", type=int, default=6)
+    parser.add_argument("--tf_profm_heads", type=int, default=4)
+    parser.add_argument("--tf_profm_feature_dim", type=int, default=4096)
+    parser.add_argument("--tf_profm_instance_dim", type=int, default=128)
+    parser.add_argument("--tf_profm_cluster_dim", type=int, default=32)
+    parser.add_argument("--tf_profm_head_hidden", type=int, default=256)
+    parser.add_argument("--tf_profm_temperature", type=float, default=0.1)
+    parser.add_argument("--tf_profm_time_shift", type=int, default=512)
+    parser.add_argument("--tf_profm_noise_std", type=float, default=0.1)
 
     # Contrastive pretraining configuration.
     parser.add_argument(
@@ -225,11 +242,11 @@ def build_parser():
     # Pretraining objective.
     parser.add_argument(
         "--pretrain_method",
-        choices=["mae", "contrastive"],
-        default="contrastive",
+        choices=["mae", "contrastive", "contrastcluster"],
+        default="contrastcluster",
         help=(
             "Pretraining objective. MAE supports unifault/time_only/freq_only/stft_vit; "
-            "timefreq supports contrastive only."
+            "timefreq supports contrastive only; TF-ProFM supports contrastcluster."
         ),
     )
     parser.add_argument(
@@ -404,7 +421,7 @@ def build_parser():
 
     # Checkpoint, output, and runtime settings.
     parser.add_argument("--pretrained_path", type=str, 
-                        # default="log/TPFFT/freq_only/all_freq_only_tiny_fb600_pre_CWRU_12k-CWRU_48k-DIRG-XJTU-SEU-HUST24-FEMTO_ft_PU_20260503_220537/pretrain/best_pretrain.pt"
+                        # default="log/TPFFT/unifault/all_unifault_tiny_len1024_pre_CWRU-FEMTO-XJTUSY-UO-IMS_FD-KAIST1-KAIST2-KAIST3-MFPT-HITSM_SpectraQuest-HITSM_self_built_ft_PU_20260505_204207/pretrain/best_pretrain.pt"
                         default=""
                         )
     parser.add_argument("--output_dir", type=str, default="log/TPFFT")

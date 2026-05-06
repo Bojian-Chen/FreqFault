@@ -6,6 +6,7 @@ from model.mae import MaskedAutoencoderSTFTViT
 from model.mae import MaskedAutoencoderTimeOnly
 from model.model_unifault import Transformer_bkbone
 from model.stft_vit import STFTViTBackbone
+from model.tf_profm import TFProFMBackbone
 from model.time_frequency import FrequencyOnlyBackbone
 from model.time_frequency import TimeFrequencyBackbone
 from model.time_frequency import TimeOnlyBackbone
@@ -43,5 +44,10 @@ def build_model(args, num_classes=None, for_pretraining=False):
         if for_pretraining and model_args.pretrain_method == "mae":
             return MaskedAutoencoderTimeSeries(model_args)
         return Transformer_bkbone(model_args)
+
+    if getattr(model_args, "model_arch", "unifault") == "TF-ProFM":
+        if for_pretraining and model_args.pretrain_method != "contrastcluster":
+            raise ValueError("TF-ProFM pretraining requires --pretrain_method contrastcluster")
+        return TFProFMBackbone(model_args)
 
     raise ValueError("Unsupported model_arch: %s" % model_args.model_arch)

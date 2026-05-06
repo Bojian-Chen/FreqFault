@@ -76,7 +76,40 @@ mae:
 x -> UniFault backbone -> classifier -> classification_loss
 ```
 
-## 3. Time Only
+## 3. TF-ProFM
+
+Transform/collate：
+
+```text
+x [C, L]
+-> optional train augmentation
+-> ResampleLength(tf_profm_input_len=2048)
+-> normalization
+-> default collate
+-> batch x [B, C, 2048]
+```
+
+预训练：
+
+```text
+x
+-> view 1: time shift by tf_profm_time_shift
+-> view 2: additive Gaussian noise
+-> random local FFT patches [B, C, tf_profm_num_patches, tf_profm_patch_len]
+-> per-channel Transformer encoder
+-> channel mean feature [B, tf_profm_feature_dim]
+-> instance head [B, tf_profm_instance_dim]
+-> cluster head [B, tf_profm_cluster_dim]
+-> ContrastClusterLoss = instance-level contrast + cluster-level contrast + cluster entropy regularization
+```
+
+微调：
+
+```text
+x -> TF-ProFM feature -> classifier -> classification_loss
+```
+
+## 4. Time Only
 
 Transform/collate：
 
@@ -134,7 +167,7 @@ time_x/time_mask
 -> classification_loss
 ```
 
-## 4. Freq Only
+## 5. Freq Only
 
 Transform/collate：
 
@@ -188,7 +221,7 @@ freq_x/freq_mask
 -> classification_loss
 ```
 
-## 5. TimeFreq
+## 6. TimeFreq
 
 Transform/collate：
 
@@ -241,7 +274,7 @@ freq_x/freq_mask -> freq encoder -> freq_feature [B, D]
 -> classification_loss
 ```
 
-## 6. STFT-ViT
+## 7. STFT-ViT
 
 Transform/collate：
 
@@ -303,7 +336,7 @@ stft_x/masks
 -> classification_loss
 ```
 
-## 7. DDP
+## 8. DDP
 
 多卡训练时：
 

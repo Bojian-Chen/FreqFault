@@ -50,6 +50,22 @@ def run_core_lines(args):
         lines.append("stft_transformer_layers: %d" % args.stft_transformer_layers)
     if args.model_arch == "unifault":
         lines.append("unifault_resample_len: %d" % args.unifault_resample_len)
+    if args.model_arch == "TF-ProFM":
+        lines.extend([
+            "tf_profm_input_len: %d" % args.tf_profm_input_len,
+            "tf_profm_patch_len: %d" % args.tf_profm_patch_len,
+            "tf_profm_num_patches: %d" % args.tf_profm_num_patches,
+            "tf_profm_d_model: %d" % args.tf_profm_d_model,
+            "tf_profm_d_ffn: %d" % args.tf_profm_d_ffn,
+            "tf_profm_layers: %d" % args.tf_profm_layers,
+            "tf_profm_heads: %d" % args.tf_profm_heads,
+            "tf_profm_feature_dim: %d" % args.tf_profm_feature_dim,
+            "tf_profm_instance_dim: %d" % args.tf_profm_instance_dim,
+            "tf_profm_cluster_dim: %d" % args.tf_profm_cluster_dim,
+            "tf_profm_temperature: %.8g" % args.tf_profm_temperature,
+            "tf_profm_time_shift: %d" % args.tf_profm_time_shift,
+            "tf_profm_noise_std: %.8g" % args.tf_profm_noise_std,
+        ])
     if getattr(args, "finetune_task", "classification") == "anomaly_detection":
         lines.append("ad_scorer: %s" % getattr(args, "ad_scorer", "mahalanobis"))
         lines.append("ad_knn_k: %d" % int(getattr(args, "ad_knn_k", 1)))
