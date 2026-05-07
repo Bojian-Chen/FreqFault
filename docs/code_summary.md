@@ -90,11 +90,13 @@ freq_only:
 timefreq:
   ToChannelFirst
   -> optional train augmentation
-  -> normalization
-  -> pad_time_collate
-  -> time_x/time_mask/y
-  -> model-internal local time patches
-  -> per-patch FFT, drop DC, keep <=6000Hz as 120 bins
+  -> TimeFrequencyPair
+     -> time_x
+     -> freq_x = abs(rfft(time_x))
+  -> pad_timefreq_collate
+  -> drop DC bin
+  -> keep first freq_max_bins non-DC bins
+  -> time_x/time_mask/freq_x/freq_mask/y
 
 stft_vit:
   ToChannelFirst

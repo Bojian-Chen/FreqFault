@@ -141,13 +141,13 @@ def build_parser():
         help="Contrastive only: NT-Xent temperature.",
     )
 
-    # Time-branch configuration. timefreq uses the separate local patch length below.
+    # Time-branch configuration, used by time_only and timefreq.
     parser.add_argument(
         "--time_patch_seconds",
         type=float,
         default=0.005,
         help=(
-            "time_only: physical duration of each time-domain token "
+            "time_only/timefreq: physical duration of each time-domain token "
             "before patch-internal aggregation."
         ),
     )
@@ -167,38 +167,13 @@ def build_parser():
         default=4,
         help="time_only/timefreq: number of Transformer layers in the time branch.",
     )
-    parser.add_argument(
-        "--timefreq_patch_seconds",
-        type=float,
-        default=0.02,
-        help="timefreq: physical length of each local time-frequency patch.",
-    )
-    parser.add_argument(
-        "--timefreq_patch_stride_seconds",
-        type=float,
-        default=0.01,
-        help="timefreq: physical stride between local time-frequency patches.",
-    )
-    parser.add_argument(
-        "--timefreq_freq_max_hz",
-        type=float,
-        default=6000.0,
-        help="timefreq: maximum physical frequency kept inside each local FFT patch.",
-    )
-    parser.add_argument(
-        "--timefreq_freq_bins",
-        type=int,
-        default=120,
-        help="timefreq: fixed number of non-DC FFT bins per local frequency patch.",
-    )
-
-    # Frequency-branch configuration. timefreq computes per-patch FFTs internally.
+    # Frequency-branch configuration, used by freq_only and timefreq.
     parser.add_argument(
         "--freq_max_bins",
         type=int,
         default=600,
         help=(
-            "freq_only: keep the first N non-DC FFT bins. "
+            "freq_only/timefreq: keep the first N non-DC FFT bins. "
             "Use 0 to keep all non-DC bins in each batch."
         ),
     )

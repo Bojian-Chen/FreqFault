@@ -30,29 +30,14 @@ def run_core_lines(args):
         "contrastive_projection_dim: %d" % args.contrastive_projection_dim,
         "window_seconds: %.8g" % args.window_seconds,
     ]
-    if args.model_arch == "time_only":
+    if args.model_arch in ["time_only", "timefreq"]:
         lines.append("time_patch_seconds: %.8g" % args.time_patch_seconds)
         lines.append(
             "time_patch_aggregation: %s"
             % getattr(args, "time_patch_aggregation", "rbf")
         )
         lines.append("time_transformer_layers: %d" % args.time_transformer_layers)
-    if args.model_arch == "timefreq":
-        lines.append("timefreq_patch_seconds: %.8g" % args.timefreq_patch_seconds)
-        lines.append(
-            "timefreq_patch_stride_seconds: %.8g"
-            % args.timefreq_patch_stride_seconds
-        )
-        lines.append("timefreq_freq_max_hz: %.8g" % args.timefreq_freq_max_hz)
-        lines.append("timefreq_freq_bins: %d" % args.timefreq_freq_bins)
-        lines.append(
-            "time_patch_aggregation: %s"
-            % getattr(args, "time_patch_aggregation", "attention")
-        )
-        lines.append("time_transformer_layers: %d" % args.time_transformer_layers)
-        lines.append("freq_transformer_layers: %d" % args.freq_transformer_layers)
-        lines.append("contrastive_target: sample_level_time_frequency")
-    if args.model_arch == "freq_only":
+    if args.model_arch in ["freq_only", "timefreq"]:
         lines.append("freq_max_bins: %d" % args.freq_max_bins)
         lines.append("freq_transformer_layers: %d" % args.freq_transformer_layers)
     if args.model_arch == "stft_vit":
