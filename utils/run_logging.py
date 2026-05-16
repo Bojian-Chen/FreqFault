@@ -19,6 +19,7 @@ def run_core_lines(args):
         "world_size: %d" % int(getattr(args, "world_size", 1)),
         "pretrain_method: %s" % args.pretrain_method,
         "finetune_task: %s" % getattr(args, "finetune_task", "classification"),
+        "save_logs: %s" % bool(getattr(args, "save_logs", True)),
         "mae_mask_ratio: %.8g" % float(getattr(args, "mae_mask_ratio", 0.0)),
         "mae_decoder_embed_dim: %d" % int(getattr(args, "mae_decoder_embed_dim", 0)),
         "mae_decoder_depth: %d" % int(getattr(args, "mae_decoder_depth", 0)),
@@ -40,6 +41,7 @@ def run_core_lines(args):
     if args.model_arch in ["freq_only", "timefreq"]:
         lines.append("freq_max_bins: %d" % args.freq_max_bins)
         lines.append("freq_transformer_layers: %d" % args.freq_transformer_layers)
+        lines.append("fft_device: %s" % getattr(args, "fft_device", "cpu"))
     if args.model_arch == "stft_vit":
         lines.append("stft_window_seconds: %.8g" % args.stft_window_seconds)
         lines.append("stft_stride_seconds: %.8g" % args.stft_stride_seconds)
@@ -77,6 +79,8 @@ def run_core_lines(args):
 
 
 def write_run_info(args, path, extra_lines=None):
+    if not getattr(args, "save_logs", True):
+        return
     lines = run_core_lines(args)
     if extra_lines:
         lines.extend(extra_lines)

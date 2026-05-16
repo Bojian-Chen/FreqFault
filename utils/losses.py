@@ -65,6 +65,8 @@ class ContrastClusterLoss(nn.Module):
         x_b = F.normalize(x_b.float(), p=2, dim=1, eps=self.eps)
         z = torch.cat([x_a, x_b], dim=0)
         logits = torch.matmul(z, z.t()) / self.temperature
+        eye = torch.eye(2 * batch_size, device=z.device, dtype=torch.bool)
+        logits = logits.masked_fill(eye, torch.finfo(logits.dtype).min)
         labels = torch.cat([
             torch.arange(batch_size, 2 * batch_size, device=z.device),
             torch.arange(batch_size, device=z.device),

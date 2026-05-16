@@ -47,8 +47,8 @@ def build_parser():
         # default=['CWRU', 'FEMTO', 'HITSM_self_built', 'HITSM_SpectraQuest', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'PU', 'TORINO_FD', 'UO', 'XJTUSY','mixed'],
         # default=['CWRU', 'FEMTO', 'HITSM_self_built', 'HITSM_SpectraQuest', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'PU', 'TORINO_FD', 'UO', 'XJTUSY'],
         # default=['CWRU_12k','CWRU_48K', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23', 'JNU','FEMTO','SEU','HUST24'],
-        default=['CWRU_12k','CWRU_48k', 'DIRG', 'XJTU','SEU', 'HUST24', 'FEMTO'],
-        # default  = ['CWRU_12k','CWRU_48k', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23','FEMTO','HUST24', 'HUST_gear', 'MFPT_sr48828', 'MFPT_sr97656', 'HIT23'],
+        # default=['CWRU_12k','CWRU_48k', 'DIRG', 'XJTU','SEU', 'HUST24', 'FEMTO'],
+        default  = ['CWRU_12k','CWRU_48k', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23','FEMTO','HUST24', 'HUST_gear', 'MFPT_sr48828', 'MFPT_sr97656', 'HIT23'],
         # default  = ['CWRU_12k','CWRU_48k', 'DIRG'],
         help="Dataset folders under pretrain_data_dir. Empty means auto-detect all.",
     )
@@ -192,6 +192,16 @@ def build_parser():
             "frequency bins."
         ),
     )
+    parser.add_argument(
+        "--fft_device",
+        choices=["cpu", "gpu"],
+        default="cpu",
+        help=(
+            "Where to compute FFT magnitude for freq_only/timefreq inputs. "
+            "cpu keeps the existing DataLoader transform path; gpu computes "
+            "batched FFT after moving each batch to the training device."
+        ),
+    )
 
     # STFT-ViT-only configuration.
     parser.add_argument(
@@ -278,7 +288,7 @@ def build_parser():
     )
 
     # Optimization and dataloader settings.
-    parser.add_argument("--pretrain_batch_size", type=int, default=128)
+    parser.add_argument("--pretrain_batch_size", type=int, default=256)
     parser.add_argument("--finetune_batch_size", type=int, default=64)
     parser.add_argument(
         "--eval_batch_size",
@@ -425,7 +435,39 @@ def build_parser():
                         # default="log/TPFFT/unifault/all_unifault_tiny_len1024_pre_CWRU-FEMTO-XJTUSY-UO-IMS_FD-KAIST1-KAIST2-KAIST3-MFPT-HITSM_SpectraQuest-HITSM_self_built_ft_PU_20260505_204207/pretrain/best_pretrain.pt"
                         default=""
                         )
+    parser.add_argument(
+        "--pretrained_run",
+        type=str,
+        default="",
+        help=(
+            "Run name under output_dir/model_arch used to resolve a pretraining "
+            "checkpoint without passing the full path."
+        ),
+    )
+    parser.add_argument(
+        "--pretrained_checkpoint",
+        type=str,
+        default="best",
+        help=(
+            "Checkpoint selector for --pretrained_run: best, latest, or epoch:N."
+        ),
+    )
     parser.add_argument("--output_dir", type=str, default="log/TPFFT")
+    parser.add_argument(
+        "--save_logs",
+        "--save-logs",
+        dest="save_logs",
+        action="store_true",
+        default=True,
+        help="Save all run artifacts, including text logs, summaries, results, and checkpoints.",
+    )
+    parser.add_argument(
+        "--no_save_logs",
+        "--no-save-logs",
+        dest="save_logs",
+        action="store_false",
+        help="Disable all run artifact saving, including checkpoints.",
+    )
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", type=str, default="auto")
     parser.add_argument(

@@ -11,6 +11,7 @@ from model.factory import build_model
 from utils.checkpoint import load_checkpoint
 from utils.checkpoint import load_matching_weights
 from utils.checkpoint import save_checkpoint
+from utils.data_loader import apply_gpu_fft_batch
 from utils.distributed import barrier
 from utils.distributed import base_model
 from utils.distributed import is_distributed
@@ -95,8 +96,7 @@ def _save_anomaly_result(path, args, val_metrics, test_metrics, threshold, check
         file.write("\n")
 
 
-def _batch_to_xy(batch, device):
-    freq_mask = None
+def _batch_to_xy(batch, device, args):
     if isinstance(batch, dict):
         if "time_x" in batch or "freq_x" in batch or "stft_x" in batch:
             moved = {}
@@ -107,23 +107,21 @@ def _batch_to_xy(batch, device):
                     moved[key] = value.float().to(device)
                 else:
                     moved[key] = value.to(device)
+            moved = apply_gpu_fft_batch(moved, args)
             y = moved["y"]
             if y.ndim > 1:
                 y = y.argmax(dim=1)
-            return moved, y.long(), None
+            return moved, y.long()
         x = batch["x"]
         y = batch["y"]
-        freq_mask = batch.get("freq_mask")
     else:
         x, y = batch[:2]
 
     x = x.float().to(device)
     y = y.to(device)
-    if freq_mask is not None:
-        freq_mask = freq_mask.to(device)
     if y.ndim > 1:
         y = y.argmax(dim=1)
-    return x, y.long(), freq_mask
+    return x, y.long()
 
 
 def _gather_numpy_pair(features, labels):
@@ -235,7 +233,7 @@ def _extract_features(args, model, loader, device, phase):
             description,
             enabled=is_main_process(),
         ):
-            x, y, _ = _batch_to_xy(batch, device)
+            x, y = _batch_to_xy(batch, device, args)
             with autocast_context(args, device):
                 feature = model.forward(x)
             features.append(feature.detach().float().cpu().numpy())
@@ -443,7 +441,7 @@ def _run_svdd_epoch(args, model, loader, device, center, phase, epoch=None,
         description,
         enabled=is_main_process(),
     ):
-        x, y, _ = _batch_to_xy(batch, device)
+        x, y = _batch_to_xy(batch, device, args)
         normal = y == int(args.ad_normal_label)
 
         if is_train:
@@ -595,7 +593,7 @@ def _run_epoch(args, model, loader, device, phase, epoch=None,
         description,
         enabled=is_main_process(),
     ):
-        x, y, freq_mask = _batch_to_xy(batch, device)
+        x, y = _batch_to_xy(batch, device, args)
 
         if is_train:
             optimizer.zero_grad(set_to_none=True)
@@ -675,7 +673,11 @@ def train_finetuning(args, train_loader, val_loader, test_loader, device,
         print_model_summary(
             model,
             name="fine-tuning",
-            save_path=os.path.join(args.finetune_dir, "model_summary.txt"),
+            save_path=(
+                os.path.join(args.finetune_dir, "model_summary.txt")
+                if getattr(args, "save_logs", True)
+                else None
+            ),
         )
 
     if pretrained_path:
@@ -714,15 +716,10 @@ def train_finetuning(args, train_loader, val_loader, test_loader, device,
     )
     scaler = make_grad_scaler(args, device)
     trainable_parameters = [parameter for parameter in model.parameters() if parameter.requires_grad]
+    save_artifacts = bool(getattr(args, "save_logs", True))
 
     best_f1 = -1.0
-    best_path = os.path.join(args.finetune_dir, "best_finetune.pt")
-    history = {
-        "train_loss": [],
-        "val_loss": [],
-        "train_accuracy": [],
-        "val_accuracy": [],
-    }
+    best_path = os.path.join(args.finetune_dir, "best_finetune.pt") if save_artifacts else ""
     epochs_without_improvement = 0
 
     for epoch in range(1, args.finetune_epochs + 1):
@@ -749,11 +746,6 @@ def train_finetuning(args, train_loader, val_loader, test_loader, device,
             total_epochs=args.finetune_epochs,
         )
 
-        history["train_loss"].append(train_metrics["loss"])
-        history["val_loss"].append(val_metrics["loss"])
-        history["train_accuracy"].append(train_metrics["accuracy"])
-        history["val_accuracy"].append(val_metrics["accuracy"])
-
         if is_main_process():
             print(
                 "Finetune epoch %03d/%03d | "
@@ -774,7 +766,7 @@ def train_finetuning(args, train_loader, val_loader, test_loader, device,
         if val_metrics["macro_f1"] > best_f1:
             best_f1 = val_metrics["macro_f1"]
             epochs_without_improvement = 0
-            if is_main_process():
+            if is_main_process() and save_artifacts:
                 save_checkpoint(
                     best_path,
                     base_model(model),
@@ -797,8 +789,9 @@ def train_finetuning(args, train_loader, val_loader, test_loader, device,
             break
 
     barrier()
-    checkpoint = load_checkpoint(best_path, map_location=device)
-    base_model(model).load_state_dict(checkpoint["model"])
+    if save_artifacts:
+        checkpoint = load_checkpoint(best_path, map_location=device)
+        base_model(model).load_state_dict(checkpoint["model"])
 
     if test_loader is not None:
         test_metrics = _run_epoch(
@@ -821,7 +814,7 @@ def train_finetuning(args, train_loader, val_loader, test_loader, device,
     else:
         test_metrics = {}
 
-    if is_main_process():
+    if is_main_process() and save_artifacts:
         _save_finetune_result(
             os.path.join(args.finetune_dir, "final_result.txt"),
             args,
@@ -931,14 +924,15 @@ def train_anomaly_detection(args, model, train_loader, val_loader, test_loader, 
                     test_metrics["f1_at_threshold"],
                 )
             )
-        _save_anomaly_result(
-            os.path.join(args.finetune_dir, "final_result.txt"),
-            args,
-            val_metrics,
-            test_metrics,
-            threshold,
-            checkpoint_path,
-        )
+        if getattr(args, "save_logs", True):
+            _save_anomaly_result(
+                os.path.join(args.finetune_dir, "final_result.txt"),
+                args,
+                val_metrics,
+                test_metrics,
+                threshold,
+                checkpoint_path,
+            )
     barrier()
     return {
         "best_path": checkpoint_path,
@@ -994,9 +988,10 @@ def train_svdd_anomaly_detection(args, model, train_loader, val_loader, test_loa
         num_epochs=args.finetune_epochs,
     )
     scaler = make_grad_scaler(args, device)
+    save_artifacts = bool(getattr(args, "save_logs", True))
 
     best_f1 = -1.0
-    best_path = os.path.join(args.finetune_dir, "best_svdd.pt")
+    best_path = os.path.join(args.finetune_dir, "best_svdd.pt") if save_artifacts else ""
     best_threshold = 0.0
     epochs_without_improvement = 0
 
@@ -1053,7 +1048,7 @@ def train_svdd_anomaly_detection(args, model, train_loader, val_loader, test_loa
             best_f1 = val_metrics["f1_at_threshold"]
             best_threshold = threshold
             epochs_without_improvement = 0
-            if is_main_process():
+            if is_main_process() and save_artifacts:
                 save_checkpoint(
                     best_path,
                     base_model(model),
@@ -1076,8 +1071,9 @@ def train_svdd_anomaly_detection(args, model, train_loader, val_loader, test_loa
             break
 
     barrier()
-    checkpoint = load_checkpoint(best_path, map_location=device)
-    base_model(model).load_state_dict(checkpoint["model"])
+    if save_artifacts:
+        checkpoint = load_checkpoint(best_path, map_location=device)
+        base_model(model).load_state_dict(checkpoint["model"])
     val_metrics, test_metrics, threshold = _evaluate_svdd_detector(
         args,
         model,
@@ -1141,14 +1137,15 @@ def train_svdd_anomaly_detection(args, model, train_loader, val_loader, test_loa
                     test_metrics["f1_at_threshold"],
                 )
             )
-        _save_anomaly_result(
-            os.path.join(args.finetune_dir, "final_result.txt"),
-            args,
-            val_metrics,
-            test_metrics,
-            threshold,
-            best_path,
-        )
+        if getattr(args, "save_logs", True):
+            _save_anomaly_result(
+                os.path.join(args.finetune_dir, "final_result.txt"),
+                args,
+                val_metrics,
+                test_metrics,
+                threshold,
+                best_path,
+            )
     barrier()
     return {
         "best_path": best_path,

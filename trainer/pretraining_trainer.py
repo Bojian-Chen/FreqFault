@@ -6,6 +6,7 @@ import torch.nn as nn
 
 from model.factory import build_model
 from utils.checkpoint import save_checkpoint
+from utils.data_loader import apply_gpu_fft_batch
 from utils.distributed import barrier
 from utils.distributed import base_model
 from utils.distributed import is_distributed
@@ -50,8 +51,7 @@ def _save_pretrain_result(path, args, best_loss, best_path):
         file.write("\n")
 
 
-def _batch_to_x(batch, device):
-    freq_mask = None
+def _batch_to_x(batch, device, args):
     if isinstance(batch, (list, tuple)):
         x = batch[0]
     elif isinstance(batch, dict):
@@ -64,18 +64,14 @@ def _batch_to_x(batch, device):
                     moved[key] = value.float().to(device)
                 else:
                     moved[key] = value.to(device)
-            return moved, None
+            return apply_gpu_fft_batch(moved, args)
         x = batch["x"]
-        freq_mask = batch.get("freq_mask")
     else:
         x = batch
-    x = x.float().to(device)
-    if freq_mask is not None:
-        freq_mask = freq_mask.to(device)
-    return x, freq_mask
+    return x.float().to(device)
 
 
-def _compute_loss(args, model, criterion, x, freq_mask=None):
+def _compute_loss(args, model, criterion, x):
     if args.pretrain_method == "mae":
         if is_distributed():
             loss, _, _ = model(x)
@@ -135,12 +131,12 @@ def _run_epoch(args, model, loader, device, epoch, total_epochs,
         description,
         enabled=is_main_process(),
     ):
-        x, freq_mask = _batch_to_x(batch, device)
+        x = _batch_to_x(batch, device, args)
 
         if is_train:
             optimizer.zero_grad(set_to_none=True)
             with autocast_context(args, device):
-                loss = _compute_loss(args, model, criterion, x, freq_mask=freq_mask)
+                loss = _compute_loss(args, model, criterion, x)
             optimizer_step(
                 loss,
                 optimizer,
@@ -153,7 +149,7 @@ def _run_epoch(args, model, loader, device, epoch, total_epochs,
         else:
             with torch.no_grad():
                 with autocast_context(args, device):
-                    loss = _compute_loss(args, model, criterion, x, freq_mask=freq_mask)
+                    loss = _compute_loss(args, model, criterion, x)
 
         total_loss += loss.detach().item()
         total_batches += 1
@@ -203,7 +199,11 @@ def train_pretraining(args, train_loader, val_loader, device):
         print_model_summary(
             model,
             name="pretraining-%s" % args.pretrain_method,
-            save_path=os.path.join(args.pretrain_dir, "model_summary.txt"),
+            save_path=(
+                os.path.join(args.pretrain_dir, "model_summary.txt")
+                if getattr(args, "save_logs", True)
+                else None
+            ),
         )
     if is_distributed():
         model = wrap_model(_PretrainDDPAdapter(model, args.pretrain_method), device)
@@ -224,6 +224,9 @@ def train_pretraining(args, train_loader, val_loader, device):
 
     best_loss = float("inf")
     best_path = os.path.join(args.pretrain_dir, "best_pretrain.pt")
+    latest_path = os.path.join(args.pretrain_dir, "latest_pretrain.pt")
+    epoch_checkpoint_dir = os.path.join(args.pretrain_dir, "checkpoints")
+    save_artifacts = bool(getattr(args, "save_logs", True))
     for epoch in range(1, args.pretrain_epochs + 1):
         train_loss = _run_epoch(
             args,
@@ -255,21 +258,53 @@ def train_pretraining(args, train_loader, val_loader, device):
                 % (epoch, args.pretrain_epochs, train_loss, val_loss)
             )
 
-        if is_main_process() and val_loss < best_loss:
-            best_loss = val_loss
+        if is_main_process() and save_artifacts:
+            checkpoint_extra = {
+                "pretrain_method": args.pretrain_method,
+                "train_loss": train_loss,
+                "val_loss": val_loss,
+            }
+            epoch_path = os.path.join(
+                epoch_checkpoint_dir,
+                "epoch_%03d.pt" % epoch,
+            )
             save_checkpoint(
-                best_path,
+                epoch_path,
                 base_model(model),
                 optimizer=optimizer,
                 scheduler=scheduler,
                 epoch=epoch,
                 metric=val_loss,
                 args=args,
-                extra={"pretrain_method": args.pretrain_method},
+                extra=checkpoint_extra,
             )
+            save_checkpoint(
+                latest_path,
+                base_model(model),
+                optimizer=optimizer,
+                scheduler=scheduler,
+                epoch=epoch,
+                metric=val_loss,
+                args=args,
+                extra=checkpoint_extra,
+            )
+            if val_loss < best_loss:
+                best_loss = val_loss
+                save_checkpoint(
+                    best_path,
+                    base_model(model),
+                    optimizer=optimizer,
+                    scheduler=scheduler,
+                    epoch=epoch,
+                    metric=val_loss,
+                    args=args,
+                    extra=checkpoint_extra,
+                )
+        elif val_loss < best_loss:
+            best_loss = val_loss
         barrier()
 
-    if is_main_process():
+    if is_main_process() and getattr(args, "save_logs", True):
         _save_pretrain_result(
             os.path.join(args.pretrain_dir, "final_result.txt"),
             args,
@@ -277,4 +312,4 @@ def train_pretraining(args, train_loader, val_loader, device):
             best_path,
         )
     barrier()
-    return {"best_path": best_path}
+    return {"best_path": best_path if save_artifacts else ""}

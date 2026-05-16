@@ -13,6 +13,8 @@ from utils.data_loader import compute_dataset_stats
 from utils.data_loader import build_transform
 from utils.data_loader import dataset_entries
 from utils.data_loader import pad_frequency_collate
+from utils.data_loader import pad_gpu_frequency_collate
+from utils.data_loader import pad_gpu_timefreq_collate
 from utils.data_loader import pad_stft_collate
 from utils.data_loader import pad_time_collate
 from utils.data_loader import pad_timefreq_collate
@@ -341,19 +343,36 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
             stft_window_seconds=args.stft_window_seconds,
             stft_stride_seconds=args.stft_stride_seconds,
             stft_band_edges_hz=args.stft_band_edges_hz,
+            fft_device=args.fft_device,
         )
         if args.input_domain == "fft_mag":
-            collate_fn = functools.partial(
-                pad_frequency_collate,
-                max_freq_bins=args.freq_max_bins,
-            )
+            if args.fft_device == "gpu":
+                collate_fn = functools.partial(
+                    pad_gpu_frequency_collate,
+                    max_freq_bins=args.freq_max_bins,
+                    data_normalize=args.data_normalize,
+                    dataset_stats=dataset_stats,
+                )
+            else:
+                collate_fn = functools.partial(
+                    pad_frequency_collate,
+                    max_freq_bins=args.freq_max_bins,
+                )
         elif args.input_domain == "time_masked":
             collate_fn = pad_time_collate
         elif args.input_domain == "timefreq":
-            collate_fn = functools.partial(
-                pad_timefreq_collate,
-                max_freq_bins=args.freq_max_bins,
-            )
+            if args.fft_device == "gpu":
+                collate_fn = functools.partial(
+                    pad_gpu_timefreq_collate,
+                    max_freq_bins=args.freq_max_bins,
+                    data_normalize=args.data_normalize,
+                    dataset_stats=dataset_stats,
+                )
+            else:
+                collate_fn = functools.partial(
+                    pad_timefreq_collate,
+                    max_freq_bins=args.freq_max_bins,
+                )
         elif args.input_domain == "stft":
             collate_fn = pad_stft_collate
         else:
@@ -478,18 +497,19 @@ def make_run_dirs(args, pretrain_data_ids, finetune_data_ids):
     args.run_dir = os.path.join(args.arch_output_dir, run_name)
     args.pretrain_dir = os.path.join(args.run_dir, "pretrain")
     args.finetune_dir = os.path.join(args.run_dir, "finetune")
-    os.makedirs(args.pretrain_dir, exist_ok=True)
-    os.makedirs(args.finetune_dir, exist_ok=True)
-    write_run_info(
-        args,
-        os.path.join(args.run_dir, "run_info.txt"),
-        extra_lines=[
-            "run_name: %s" % run_name,
-            "arch_output_dir: %s" % args.arch_output_dir,
-            "pretrain_data_ids: %s" % _format_data_ids(pretrain_data_ids),
-            "finetune_data_ids: %s" % _format_data_ids(finetune_data_ids),
-        ],
-    )
+    if getattr(args, "save_logs", True):
+        os.makedirs(args.pretrain_dir, exist_ok=True)
+        os.makedirs(args.finetune_dir, exist_ok=True)
+        write_run_info(
+            args,
+            os.path.join(args.run_dir, "run_info.txt"),
+            extra_lines=[
+                "run_name: %s" % run_name,
+                "arch_output_dir: %s" % args.arch_output_dir,
+                "pretrain_data_ids: %s" % _format_data_ids(pretrain_data_ids),
+                "finetune_data_ids: %s" % _format_data_ids(finetune_data_ids),
+            ],
+        )
 
 
 def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
@@ -540,8 +560,12 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
             )
         if args.model_arch in ["freq_only", "timefreq"]:
             print(
-                "  Frequency branch: layers=%d drop_dc=True freq_max_bins=%d"
-                % (args.freq_transformer_layers, args.freq_max_bins)
+                "  Frequency branch: layers=%d drop_dc=True freq_max_bins=%d fft_device=%s"
+                % (
+                    args.freq_transformer_layers,
+                    args.freq_max_bins,
+                    getattr(args, "fft_device", "cpu"),
+                )
             )
         if args.model_arch == "stft_vit":
             print(
@@ -646,6 +670,9 @@ def print_dataset_summary(role, data_dir, dataloaders):
 
 
 def save_run_args(args):
+    if not getattr(args, "save_logs", True):
+        print("Run artifact saving disabled (--no_save_logs); skip args.yaml and checkpoints.")
+        return
     args_yaml_path = os.path.join(args.run_dir, "args.yaml")
     save_args_yaml(
         args,
@@ -668,6 +695,61 @@ def save_run_args(args):
     print("Saved args: %s" % args_yaml_path)
 
 
+def resolve_pretrained_path(args):
+    pretrained_path = str(getattr(args, "pretrained_path", "") or "").strip()
+    pretrained_run = str(getattr(args, "pretrained_run", "") or "").strip()
+    selector = str(getattr(args, "pretrained_checkpoint", "best") or "best").strip()
+
+    if pretrained_path and pretrained_run:
+        raise ValueError(
+            "Use either --pretrained_path or --pretrained_run, not both."
+        )
+    if pretrained_path:
+        if not os.path.isfile(pretrained_path):
+            raise IOError("Pretrained checkpoint not found: %s" % pretrained_path)
+        return pretrained_path
+    if not pretrained_run:
+        return ""
+
+    pretrain_dir = os.path.join(
+        args.output_dir,
+        args.model_arch,
+        pretrained_run,
+        "pretrain",
+    )
+    if selector == "best":
+        checkpoint_path = os.path.join(pretrain_dir, "best_pretrain.pt")
+    elif selector == "latest":
+        checkpoint_path = os.path.join(pretrain_dir, "latest_pretrain.pt")
+    elif selector.startswith("epoch:"):
+        epoch_text = selector.split(":", 1)[1].strip()
+        try:
+            epoch = int(epoch_text)
+        except ValueError:
+            raise ValueError(
+                "--pretrained_checkpoint epoch selector must be epoch:N, got %s"
+                % selector
+            )
+        if epoch <= 0:
+            raise ValueError(
+                "--pretrained_checkpoint epoch must be positive, got %d" % epoch
+            )
+        checkpoint_path = os.path.join(
+            pretrain_dir,
+            "checkpoints",
+            "epoch_%03d.pt" % epoch,
+        )
+    else:
+        raise ValueError(
+            "--pretrained_checkpoint must be best, latest, or epoch:N, got %s"
+            % selector
+        )
+
+    if not os.path.isfile(checkpoint_path):
+        raise IOError("Pretrained checkpoint not found: %s" % checkpoint_path)
+    return checkpoint_path
+
+
 def _finetune_subdir(root_dir, data_id, split_outputs):
     if not split_outputs:
         return root_dir
@@ -676,6 +758,8 @@ def _finetune_subdir(root_dir, data_id, split_outputs):
 
 def _write_finetune_dataset_info(args, data_id, data_ids, output_dir):
     if not is_main_process():
+        return
+    if not getattr(args, "save_logs", True):
         return
     os.makedirs(output_dir, exist_ok=True)
     write_run_info(
@@ -745,6 +829,10 @@ def run(args):
         apply_model_config(args)
         configure_model_arch(args)
         device = select_device(args)
+        if args.stage in ["finetune", "all"]:
+            pretrained_path = resolve_pretrained_path(args)
+        else:
+            pretrained_path = ""
 
         pretrain_loaders = None
         pretrain_data_ids = []
@@ -784,7 +872,6 @@ def run(args):
             setattr(args, key, value)
         barrier()
 
-        pretrained_path = args.pretrained_path
         if pretrain_loaders is not None:
             infer_data_shape(args, pretrain_loaders["train"], infer_labels=False)
             if is_main_process():

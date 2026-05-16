@@ -65,9 +65,6 @@ class FullAttention(nn.Module):
 #             return original_weights
 
 
-import torch.nn.utils.parametrize as parametrize
-
-
 # def linear_layer_parametrization(layer, device, rank, lora_alpha):
 #     features_in, features_out = layer.weight.shape
 #     return LoRAPrarametrization(
