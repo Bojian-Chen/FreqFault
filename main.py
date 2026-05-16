@@ -48,15 +48,15 @@ def build_parser():
         # default=['CWRU', 'FEMTO', 'HITSM_self_built', 'HITSM_SpectraQuest', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'PU', 'TORINO_FD', 'UO', 'XJTUSY'],
         # default=['CWRU_12k','CWRU_48K', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23', 'JNU','FEMTO','SEU','HUST24'],
         # default=['CWRU_12k','CWRU_48k', 'DIRG', 'XJTU','SEU', 'HUST24', 'FEMTO'],
-        default  = ['CWRU_12k','CWRU_48k', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23','FEMTO','HUST24', 'HUST_gear', 'MFPT_sr48828', 'MFPT_sr97656', 'HIT23'],
-        # default  = ['CWRU_12k','CWRU_48k', 'DIRG'],
+        # default  = ['CWRU_12k','CWRU_48k', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23','FEMTO','HUST24', 'HUST_gear', 'MFPT_sr48828', 'MFPT_sr97656', 'HIT23'],
+        default  = ['CWRU_12k','CWRU_48k', 'DIRG', 'FEMTO'],
         help="Dataset folders under pretrain_data_dir. Empty means auto-detect all.",
     )
     parser.add_argument(
         "--finetune_data_ids",
         nargs="*",
-        default=['PU','JNU', 'SEU_Bearing', 'SEU_Gear', 'SDUST_Bearing_2channel', 'SDUST_Gear_2channel', 'WT'],
-        # default= ['SDUST_Gear_2channel', 'WT'],
+        # default=['PU','JNU', 'SEU_Bearing', 'SEU_Gear', 'SDUST_Bearing_2channel', 'SDUST_Gear_2channel', 'WT'],
+        default= ['PU','JNU', 'SEU_Bearing', 'SEU_Gear'],
         help="Dataset folders under finetune_data_dir. Empty means auto-detect all.",
     )
     # Backbone model configuration.
@@ -169,6 +169,16 @@ def build_parser():
     )
     # Frequency-branch configuration, used by freq_only and timefreq.
     parser.add_argument(
+        "--freq_tokenizer",
+        choices=["global_fft", "patch_fft"],
+        default="global_fft",
+        help=(
+            "freq_only/timefreq: frequency tokenizer mode. global_fft keeps the "
+            "existing one-global-FFT-bin-per-token path; patch_fft builds "
+            "frequency patch tokens from physical-time local FFTs."
+        ),
+    )
+    parser.add_argument(
         "--freq_max_bins",
         type=int,
         default=600,
@@ -200,6 +210,27 @@ def build_parser():
             "Where to compute FFT magnitude for freq_only/timefreq inputs. "
             "cpu keeps the existing DataLoader transform path; gpu computes "
             "batched FFT after moving each batch to the training device."
+        ),
+    )
+    parser.add_argument(
+        "--patch_fft_window",
+        choices=["rect", "hann"],
+        default="rect",
+        help="patch_fft only: window applied before each local rFFT.",
+    )
+    parser.add_argument(
+        "--patch_fft_log_magnitude",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="patch_fft only: apply log1p to each local FFT magnitude.",
+    )
+    parser.add_argument(
+        "--patch_fft_num_queries",
+        type=int,
+        default=1,
+        help=(
+            "patch_fft only: number of learnable query tokens used to aggregate "
+            "local frequency-bin tokens inside each time patch."
         ),
     )
 

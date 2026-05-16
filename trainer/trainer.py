@@ -71,6 +71,29 @@ def configure_model_arch(args):
         raise ValueError("contrastive_projection_dim must be > 0 for contrastive pretraining")
     if args.pretrain_method == "contrastcluster" and args.model_arch != "TF-ProFM":
         raise ValueError("contrastcluster pretraining is only supported for TF-ProFM")
+    freq_tokenizer = getattr(args, "freq_tokenizer", "global_fft")
+    if freq_tokenizer not in ["global_fft", "patch_fft"]:
+        raise ValueError("freq_tokenizer must be global_fft or patch_fft")
+    if freq_tokenizer == "patch_fft":
+        if args.model_arch not in ["freq_only", "timefreq"]:
+            raise ValueError("patch_fft freq_tokenizer is only supported for freq_only/timefreq")
+        if args.time_patch_seconds <= 0:
+            raise ValueError("time_patch_seconds must be > 0 for patch_fft")
+        if args.window_seconds <= 0:
+            raise ValueError("window_seconds must be > 0 for patch_fft")
+        if getattr(args, "patch_fft_window", "rect") not in ["rect", "hann"]:
+            raise ValueError("patch_fft_window must be rect or hann")
+        if int(getattr(args, "patch_fft_num_queries", 1)) <= 0:
+            raise ValueError("patch_fft_num_queries must be > 0")
+        if (
+            args.model_arch == "freq_only" and
+            getattr(args, "stage", "all") in ["pretrain", "all"] and
+            args.pretrain_method == "mae"
+        ):
+            raise ValueError(
+                "freq_only patch_fft does not support MAE pretraining; "
+                "use --pretrain_method contrastive or --freq_tokenizer global_fft."
+            )
     if args.model_arch == "time_only":
         args.input_domain = "time_masked"
         if args.time_patch_seconds <= 0:
@@ -78,11 +101,11 @@ def configure_model_arch(args):
         if args.window_seconds <= 0:
             raise ValueError("window_seconds must be > 0 for %s" % args.model_arch)
     elif args.model_arch == "freq_only":
-        args.input_domain = "fft_mag"
+        args.input_domain = "time_masked" if freq_tokenizer == "patch_fft" else "fft_mag"
         if args.window_seconds <= 0:
             raise ValueError("window_seconds must be > 0 for %s" % args.model_arch)
     elif args.model_arch == "timefreq":
-        args.input_domain = "timefreq"
+        args.input_domain = "time_masked" if freq_tokenizer == "patch_fft" else "timefreq"
         if args.pretrain_method == "mae":
             raise ValueError(
                 "timefreq uses cross-modal contrastive pretraining; "
@@ -560,13 +583,23 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
             )
         if args.model_arch in ["freq_only", "timefreq"]:
             print(
-                "  Frequency branch: layers=%d drop_dc=True freq_max_bins=%d fft_device=%s"
+                "  Frequency branch: tokenizer=%s layers=%d drop_dc=True freq_max_bins=%d fft_device=%s"
                 % (
+                    getattr(args, "freq_tokenizer", "global_fft"),
                     args.freq_transformer_layers,
                     args.freq_max_bins,
                     getattr(args, "fft_device", "cpu"),
                 )
             )
+            if getattr(args, "freq_tokenizer", "global_fft") == "patch_fft":
+                print(
+                    "  Patch FFT: window=%s log_magnitude=%s queries=%d"
+                    % (
+                        getattr(args, "patch_fft_window", "rect"),
+                        str(getattr(args, "patch_fft_log_magnitude", True)),
+                        int(getattr(args, "patch_fft_num_queries", 1)),
+                    )
+                )
         if args.model_arch == "stft_vit":
             print(
                 "  STFT-ViT: window=%.6f stride=%.6f bands=%s patch=%dx%d cls=%d layers=%d"
