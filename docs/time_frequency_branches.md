@@ -627,4 +627,9 @@ concat feature [B, 2D]
 --contrastive_diff_sr_negatives
   默认关闭。打开后，对比学习 loss 会用 raw_len / window_seconds 推断每个样本采样率，
   只把 batch 内采样率不同的样本作为负样本；同采样率的非配对样本不进 NT-Xent 分母。
+
+--time_fft_recon_bins
+  time_fft_recon only。控制从 time encoder pooled feature 重建的 raw abs(rFFT)
+  magnitude bin 数，包含 DC bin。默认 0 表示按训练集最大原始窗口长度推断完整
+  rFFT 长度，短样本右侧 padding；设为正数时使用该固定长度对齐。loss 只在真实 bin 上计算。
 ```

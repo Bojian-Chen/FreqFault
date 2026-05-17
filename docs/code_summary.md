@@ -283,8 +283,8 @@ stft_vit:
 
 ## 8. 微调
 
-`--finetune_task classification` 保持原监督分类。微调时 projector 不参与分类，
-分类使用 projector 前的 encoder feature。
+微调保持原监督分类。微调时 projector 不参与分类，分类使用 projector 前的
+encoder feature。
 
 `time_only`：
 
@@ -334,45 +334,6 @@ per-band STFT patch tokens
 fine-tune 加载预训练 checkpoint 时，使用 `load_matching_weights()` 只加载形状匹配
 的参数。分类头通常新初始化。预训练 projector 会被冻结，避免 DDP 在微调阶段因
 unused parameters 报错。
-
-`--finetune_task anomaly_detection` 使用常规异常检测，不训练分类头：
-
-```text
-train:
-  backbone feature
-  -> select y == ad_normal_label
-  -> fit normal feature scorer
-
-val/test:
-  backbone feature
-  -> anomaly score
-  -> y != ad_normal_label is anomaly
-  -> AUROC / AUPRC / best-F1 / threshold accuracy/F1
-```
-
-打分头由 `--ad_scorer` 控制：
-
-```text
---ad_scorer knn --ad_knn_k 1:
-  默认；用到 train normal feature 最近 k 个邻居的平均欧氏距离
-
---ad_scorer mahalanobis:
-  拟合正常 feature 的 mean/covariance，用 Mahalanobis distance
-
---ad_scorer svdd:
-  训练型异常检测；只用正常样本更新 encoder，使正常 feature 靠近固定中心，
-  测试时用到中心的平方距离作为 anomaly score。分类头和预训练 projector 不参与。
-```
-
-阈值策略：
-
-```text
---ad_threshold best_f1:
-  在 val 上选择 best-F1 阈值
-
---ad_threshold quantile:
-  使用 train normal score 的 --ad_quantile 分位数
-```
 
 ## 9. STFT-ViT
 

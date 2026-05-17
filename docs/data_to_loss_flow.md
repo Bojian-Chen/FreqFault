@@ -30,24 +30,7 @@ finetune:
 该策略用于 `time_only/freq_only/timefreq/stft_vit`。`unifault` 本身已经按
 通道独立 patch，再对 token 做 pooling。
 
-`--finetune_task classification` 使用监督交叉熵分类。`--finetune_task
-anomaly_detection` 使用常规异常检测流程：
-
-```text
-train split:
-  只用 y == ad_normal_label 的正常样本特征
-  -> 拟合正常特征 scorer
-
-val/test split:
-  feature -> anomaly score
-  y != ad_normal_label 视为异常
-  -> AUROC / AUPRC / best-F1 / threshold metrics
-```
-
-`--ad_scorer knn` 使用到 train normal feature 最近 k 个邻居的平均距离，
-`--ad_scorer mahalanobis` 使用正常特征的单高斯 Mahalanobis distance。
-`--ad_scorer svdd` 是训练型路径，只用正常样本的 center loss 更新 encoder，
-再用到中心的距离作为 anomaly score。
+微调使用监督交叉熵分类。
 
 ## 2. UniFault
 

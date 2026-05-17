@@ -9,6 +9,7 @@ from model.stft_vit import STFTViTBackbone
 from model.tf_profm import TFProFMBackbone
 from model.time_frequency import FrequencyOnlyBackbone
 from model.time_frequency import TimeFrequencyBackbone
+from model.time_frequency import TimeFFTReconstructionBackbone
 from model.time_frequency import TimeOnlyBackbone
 
 
@@ -20,6 +21,8 @@ def build_model(args, num_classes=None, for_pretraining=False):
     if getattr(model_args, "model_arch", "unifault") == "time_only":
         if for_pretraining and model_args.pretrain_method == "mae":
             return MaskedAutoencoderTimeOnly(model_args)
+        if for_pretraining and model_args.pretrain_method == "time_fft_recon":
+            return TimeFFTReconstructionBackbone(model_args)
         return TimeOnlyBackbone(model_args)
 
     if getattr(model_args, "model_arch", "unifault") == "freq_only":

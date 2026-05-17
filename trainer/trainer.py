@@ -71,6 +71,11 @@ def configure_model_arch(args):
         raise ValueError("contrastive_projection_dim must be > 0 for contrastive pretraining")
     if args.pretrain_method == "contrastcluster" and args.model_arch != "TF-ProFM":
         raise ValueError("contrastcluster pretraining is only supported for TF-ProFM")
+    if args.pretrain_method == "time_fft_recon":
+        if args.model_arch != "time_only":
+            raise ValueError("time_fft_recon pretraining is only supported for time_only")
+        if int(getattr(args, "time_fft_recon_bins", 0)) < 0:
+            raise ValueError("time_fft_recon_bins must be >= 0")
     freq_tokenizer = getattr(args, "freq_tokenizer", "global_fft")
     if freq_tokenizer not in ["global_fft", "patch_fft"]:
         raise ValueError("freq_tokenizer must be global_fft or patch_fft")
@@ -433,6 +438,17 @@ def infer_num_classes(dataset):
     return max_num_classes
 
 
+def infer_max_sequence_length(dataset):
+    max_seq_len = 0
+    for entry in dataset_entries(dataset):
+        metadata = inspect_data_file(entry["path"], require_targets=False)
+        sample_shape = metadata["x_shape"][1:]
+        if len(sample_shape) == 0:
+            continue
+        max_seq_len = max(max_seq_len, int(max(sample_shape)))
+    return max_seq_len
+
+
 def infer_data_shape(args, train_loader, infer_labels=True):
     x, _ = train_loader.dataset[0]
     if isinstance(x, dict):
@@ -449,6 +465,20 @@ def infer_data_shape(args, train_loader, infer_labels=True):
     else:
         args.num_channels = int(x.shape[0])
         args.seq_len = int(x.shape[-1])
+
+    max_seq_len = 0
+    if args.model_arch in ["time_only", "freq_only", "timefreq", "stft_vit"]:
+        max_seq_len = infer_max_sequence_length(train_loader.dataset)
+        if max_seq_len > 0:
+            args.seq_len = max(args.seq_len, max_seq_len)
+    if (
+        args.pretrain_method == "time_fft_recon" and
+        int(getattr(args, "time_fft_recon_bins", 0)) == 0
+    ):
+        if max_seq_len <= 0:
+            max_seq_len = args.seq_len
+        args.time_fft_recon_bins = int(max_seq_len // 2 + 1)
+
     if infer_labels:
         args.num_classes = infer_num_classes(train_loader.dataset)
     else:

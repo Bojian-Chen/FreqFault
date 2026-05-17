@@ -36,6 +36,8 @@ class _PretrainDDPAdapter(nn.Module):
             return self.model(x)
         if self.pretrain_method == "contrastcluster":
             return self.model.contrastcluster_pretrain(x)
+        if self.pretrain_method == "time_fft_recon":
+            return self.model.fft_recon_pretrain(x)
         return self.model.cl_pretrain(x)
 
 
@@ -103,6 +105,15 @@ def _compute_loss(args, model, criterion, x, sample_rate=None):
         else:
             loss, _, _ = model(x)
         return loss
+
+    if args.pretrain_method == "time_fft_recon":
+        if is_distributed():
+            output = model(x)
+        else:
+            output = model.fft_recon_pretrain(x)
+        if isinstance(output, dict):
+            return output["loss"]
+        return output
 
     if args.pretrain_method == "contrastcluster":
         if is_distributed():
@@ -214,7 +225,7 @@ def train_pretraining(args, train_loader, val_loader, device):
             pretrain_num_classes = 0
         else:
             pretrain_num_classes = args.contrastive_projection_dim
-    elif args.pretrain_method == "contrastcluster":
+    elif args.pretrain_method in ["contrastcluster", "time_fft_recon"]:
         pretrain_num_classes = 0
     else:
         pretrain_num_classes = args.num_classes

@@ -18,7 +18,6 @@ def run_core_lines(args):
         "distributed: %s" % bool(getattr(args, "distributed", False)),
         "world_size: %d" % int(getattr(args, "world_size", 1)),
         "pretrain_method: %s" % args.pretrain_method,
-        "finetune_task: %s" % getattr(args, "finetune_task", "classification"),
         "save_logs: %s" % bool(getattr(args, "save_logs", True)),
         "mae_mask_ratio: %.8g" % float(getattr(args, "mae_mask_ratio", 0.0)),
         "mae_decoder_embed_dim: %d" % int(getattr(args, "mae_decoder_embed_dim", 0)),
@@ -28,9 +27,14 @@ def run_core_lines(args):
         "pretrain_batch_size: %d" % args.pretrain_batch_size,
         "finetune_batch_size: %d" % args.finetune_batch_size,
         "eval_batch_size: %d" % int(getattr(args, "eval_batch_size", 0)),
+        "train_acc_patience_before_val: %d"
+        % int(getattr(args, "train_acc_patience_before_val", 0)),
+        "early_stopping_patience: %d"
+        % int(getattr(args, "early_stopping_patience", 0)),
         "contrastive_projection_dim: %d" % args.contrastive_projection_dim,
         "contrastive_diff_sr_negatives: %s"
         % bool(getattr(args, "contrastive_diff_sr_negatives", False)),
+        "time_fft_recon_bins: %d" % int(getattr(args, "time_fft_recon_bins", 0)),
         "window_seconds: %.8g" % args.window_seconds,
     ]
     if args.model_arch in ["time_only", "timefreq"]:
@@ -70,13 +74,6 @@ def run_core_lines(args):
             "tf_profm_time_shift: %d" % args.tf_profm_time_shift,
             "tf_profm_noise_std: %.8g" % args.tf_profm_noise_std,
         ])
-    if getattr(args, "finetune_task", "classification") == "anomaly_detection":
-        lines.append("ad_scorer: %s" % getattr(args, "ad_scorer", "mahalanobis"))
-        lines.append("ad_knn_k: %d" % int(getattr(args, "ad_knn_k", 1)))
-        lines.append("ad_normal_label: %d" % int(getattr(args, "ad_normal_label", 0)))
-        lines.append("ad_threshold: %s" % getattr(args, "ad_threshold", "best_f1"))
-        lines.append("ad_quantile: %.8g" % float(getattr(args, "ad_quantile", 0.99)))
-        lines.append("ad_covariance_reg: %.8g" % float(getattr(args, "ad_covariance_reg", 1e-4)))
     return lines
 
 

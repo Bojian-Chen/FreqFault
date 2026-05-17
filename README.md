@@ -126,6 +126,9 @@ contrastive only:
   --contrastive_temperature
   --contrastive_diff_sr_negatives
 
+time_fft_recon only:
+  --time_fft_recon_bins
+
 mae only:
   --mae_mask_ratio
   --mae_decoder_embed_dim
@@ -159,7 +162,8 @@ train data augmentation:
 --stft_patch_time_frames 2
 --stft_cls_tokens 1
 --stft_transformer_layers 4
---pretrain_method {contrastive,mae,contrastcluster}
+--pretrain_method {contrastive,mae,contrastcluster,time_fft_recon}
+--time_fft_recon_bins 0
 --mae_mask_ratio 0.5
 --mae_decoder_embed_dim 128
 --mae_decoder_depth 2
@@ -171,6 +175,7 @@ train data augmentation:
 
 `--contrastive_projection_dim 0` 表示使用 `model_size` 对应的默认值。  
 `--contrastive_diff_sr_negatives` 打开后，NT-Xent 只把 batch 内推断采样率不同的样本作为负样本；默认关闭，保持标准 batch 内全负样本行为。  
+`--time_fft_recon_bins 0` 表示按训练集最大原始窗口长度推断完整 rFFT magnitude 长度，并对短样本右侧 padding；设为正数时使用该固定长度对齐。  
 `--freq_max_bins` 表示 `freq_only/timefreq` 保留前 N 个非 DC FFT bins；0Hz/DC
 bin 总是丢弃。
 
@@ -189,31 +194,6 @@ contrastcluster:
 
 `timefreq` 的预训练目标是同一样本时域/频域特征跨模态对齐，因此不支持
 `--pretrain_method mae`；做 MAE 消融时使用 `time_only` 或 `freq_only`。
-
-## 异常检测微调
-
-M01/M02/M03 这类二值异常检测数据可以不做监督二分类，而使用常规异常检测：
-
-```bash
-python main.py \
-  --stage finetune \
-  --model_arch time_only \
-  --finetune_data_ids M01 \
-  --finetune_task anomaly_detection \
-  --ad_scorer knn \
-  --ad_knn_k 1 \
-  --ad_normal_label 0 \
-  --ad_threshold best_f1
-```
-
-该路径不训练分类头；它会提取 train split 中 `y == ad_normal_label` 的正常特征，
-然后在 val/test 上用 frozen feature scorer 计算 anomaly score。默认
-`--ad_scorer knn --ad_knn_k 1` 使用最近正常样本距离；也可以设为
-`--ad_scorer mahalanobis` 拟合单高斯正常分布。
-如果希望 encoder 参与训练，可以使用 `--ad_scorer svdd`，它只用正常样本
-做 one-class center loss 微调，最后用到中心的距离作为 anomaly score。
-`--ad_threshold best_f1` 使用 val 标签选择阈值；`--ad_threshold quantile`
-使用 train normal score 的 `--ad_quantile` 分位数作为阈值。
 
 ## 预训练正样本
 
