@@ -17,6 +17,44 @@ except ImportError:
 SUPPORTED_SPLIT_EXTENSIONS = (".h5", ".parquet")
 
 
+def _infer_raw_len(x):
+    shape = tuple(x.shape)
+    if len(shape) == 0:
+        raise ValueError("Cannot infer raw length from scalar sample")
+    if len(shape) == 1:
+        return int(shape[0])
+    if len(shape) == 2:
+        return int(max(shape))
+    return int(shape[-1])
+
+
+def _metadata_for_sample(raw_len):
+    return {
+        "raw_len": torch.tensor(int(raw_len), dtype=torch.long),
+    }
+
+
+def _item_metadata(item):
+    if isinstance(item, (list, tuple)) and len(item) >= 3 and isinstance(item[2], dict):
+        return item[2]
+    return {}
+
+
+def _batch_raw_lengths(batch, fallback_lengths):
+    lengths = []
+    for item, fallback in zip(batch, fallback_lengths):
+        metadata = _item_metadata(item)
+        raw_len = metadata.get("raw_len")
+        if raw_len is None:
+            raw_len = int(fallback)
+        elif torch.is_tensor(raw_len):
+            raw_len = int(raw_len.item())
+        else:
+            raw_len = int(raw_len)
+        lengths.append(torch.tensor(raw_len, dtype=torch.long))
+    return torch.stack(lengths, dim=0)
+
+
 class ComposeTransforms:
     def __init__(self, transforms):
         self.transforms = list(transforms)
@@ -611,7 +649,8 @@ def compute_dataset_stats(data_paths, data_normalize="none", target_seq_len=0,
 
 class H5Dataset(Dataset):
     def __init__(self, h5_path, transform=None, target_transform=None,
-                 as_tensor=True, return_index=False, require_targets=True):
+                 as_tensor=True, return_index=False, return_metadata=False,
+                 require_targets=True):
         metadata = inspect_h5_file(h5_path, require_targets=require_targets)
         self.data_path = h5_path
         self.file_format = "h5"
@@ -619,6 +658,7 @@ class H5Dataset(Dataset):
         self.target_transform = target_transform
         self.as_tensor = as_tensor
         self.return_index = return_index
+        self.return_metadata = bool(return_metadata)
         self.require_targets = require_targets
         self.length = metadata["samples"]
         self.source_has_targets = metadata["has_targets"]
@@ -645,6 +685,7 @@ class H5Dataset(Dataset):
         self._open_file()
         x = np.asarray(self.x_data[index])
         y = np.asarray(self.y_data[index]) if self.has_targets else np.int64(0)
+        raw_len = _infer_raw_len(x)
 
         if self.as_tensor:
             x = torch.from_numpy(x.copy())
@@ -655,6 +696,8 @@ class H5Dataset(Dataset):
         if self.target_transform is not None:
             y = self.target_transform(y)
 
+        if self.return_metadata:
+            return x, y, _metadata_for_sample(raw_len)
         if self.return_index:
             return x, y, index
         return x, y
@@ -679,7 +722,8 @@ class H5Dataset(Dataset):
 
 class ParquetDataset(Dataset):
     def __init__(self, parquet_path, transform=None, target_transform=None,
-                 as_tensor=True, return_index=False, require_targets=True):
+                 as_tensor=True, return_index=False, return_metadata=False,
+                 require_targets=True):
         metadata = inspect_parquet_file(parquet_path, require_targets=require_targets)
         self.data_path = parquet_path
         self.file_format = "parquet"
@@ -687,6 +731,7 @@ class ParquetDataset(Dataset):
         self.target_transform = target_transform
         self.as_tensor = as_tensor
         self.return_index = return_index
+        self.return_metadata = bool(return_metadata)
         self.require_targets = require_targets
         self.length = metadata["samples"]
         self.source_has_targets = metadata["has_targets"]
@@ -740,6 +785,7 @@ class ParquetDataset(Dataset):
         table = self._load_row_group(row_group_index)
         x = np.asarray(table["samples"][local_index].as_py())
         y = np.asarray(table["labels"][local_index].as_py()) if self.has_targets else np.int64(0)
+        raw_len = _infer_raw_len(x)
 
         if self.as_tensor:
             x = torch.from_numpy(x.copy())
@@ -750,6 +796,8 @@ class ParquetDataset(Dataset):
         if self.target_transform is not None:
             y = self.target_transform(y)
 
+        if self.return_metadata:
+            return x, y, _metadata_for_sample(raw_len)
         if self.return_index:
             return x, y, index
         return x, y
@@ -776,12 +824,13 @@ def build_dataset(data_path, **dataset_kwargs):
 class MultiFileDataset(Dataset):
     def __init__(self, data_paths, transform=None, target_transform=None,
                  as_tensor=True, return_index=False, check_same_shape=True,
-                 require_targets=True):
+                 return_metadata=False, require_targets=True):
         if len(data_paths) == 0:
             raise ValueError("data_paths is empty")
 
         self.file_paths = list(data_paths)
         self.return_index = return_index
+        self.return_metadata = bool(return_metadata)
         self.datasets = []
         self.cum_lengths = []
         self.length = 0
@@ -793,6 +842,7 @@ class MultiFileDataset(Dataset):
                 target_transform=target_transform,
                 as_tensor=as_tensor,
                 return_index=False,
+                return_metadata=return_metadata,
                 require_targets=require_targets,
             )
             self.datasets.append(dataset)
@@ -831,7 +881,15 @@ class MultiFileDataset(Dataset):
             dataset_id += 1
 
         local_index = index - start
-        x, y = self.datasets[dataset_id][local_index]
+        item = self.datasets[dataset_id][local_index]
+        if self.return_metadata:
+            x, y, metadata = item
+            if self.return_index:
+                metadata = dict(metadata)
+                metadata["index"] = torch.tensor(int(index), dtype=torch.long)
+            return x, y, metadata
+
+        x, y = item
         if self.return_index:
             return x, y, index
         return x, y
@@ -884,6 +942,7 @@ def pad_time_collate(batch):
     return {
         "time_x": torch.stack(padded_xs, dim=0),
         "time_mask": torch.stack(time_masks, dim=0),
+        "raw_len": _batch_raw_lengths(batch, [int(x.shape[-1]) for x in xs]),
         "y": y,
     }
 
@@ -923,6 +982,7 @@ def pad_frequency_collate(batch, max_freq_bins=600):
     return {
         "freq_x": torch.stack(padded_xs, dim=0),
         "freq_mask": torch.stack(freq_masks, dim=0),
+        "raw_len": _batch_raw_lengths(batch, [int(x.shape[-1]) for x in xs]),
         "y": y,
     }
 
@@ -980,6 +1040,10 @@ def pad_timefreq_collate(batch, max_freq_bins=600):
         "time_mask": torch.stack(time_masks, dim=0),
         "freq_x": torch.stack(padded_freq_xs, dim=0),
         "freq_mask": torch.stack(freq_masks, dim=0),
+        "raw_len": _batch_raw_lengths(
+            batch,
+            [int(x["time_x"].shape[-1]) for x in xs],
+        ),
         "y": y,
     }
 
@@ -1042,6 +1106,10 @@ def pad_gpu_timefreq_collate(batch, max_freq_bins=600, data_normalize="none",
         "fft_max_freq_bins": int(max_freq_bins),
         "fft_normalize": data_normalize,
         "fft_stats": freq_stats,
+        "raw_len": _batch_raw_lengths(
+            batch,
+            [int(x["fft_source_x"].shape[-1]) for x in xs],
+        ),
         "y": y,
     }
 
@@ -1151,6 +1219,8 @@ def apply_gpu_fft_batch(batch, args):
         }
         if "y" in batch:
             output["y"] = batch["y"]
+        if "raw_len" in batch:
+            output["raw_len"] = batch["raw_len"]
         return output
 
     if getattr(args, "input_domain", "") == "timefreq" and "fft_source_x" in batch:
@@ -1230,6 +1300,14 @@ def pad_stft_collate(batch):
         "stft_bin_mask": torch.stack(stft_bin_masks, dim=0),
         "stft_band_mask": torch.stack(stft_band_masks, dim=0),
         "stft_freqs": torch.stack(stft_freqs, dim=0),
+        "raw_len": _batch_raw_lengths(
+            batch,
+            [
+                int(x["raw_len"].item()) if torch.is_tensor(x.get("raw_len"))
+                else int(x.get("raw_len", 0))
+                for x in xs
+            ],
+        ),
         "y": y,
     }
 

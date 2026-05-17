@@ -413,6 +413,11 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
             target_transform=target_transform,
             collate_fn=collate_fn,
             distributed=getattr(args, "distributed", False),
+            return_metadata=(
+                (not require_targets) and
+                getattr(args, "pretrain_method", "") == "contrastive" and
+                bool(getattr(args, "contrastive_diff_sr_negatives", False))
+            ),
         )
 
     if len(dataloaders) == 0:

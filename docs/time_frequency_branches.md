@@ -623,4 +623,8 @@ concat feature [B, 2D]
 
 --contrastive_temperature
   控制 NT-Xent logits 的缩放温度。
+
+--contrastive_diff_sr_negatives
+  默认关闭。打开后，对比学习 loss 会用 raw_len / window_seconds 推断每个样本采样率，
+  只把 batch 内采样率不同的样本作为负样本；同采样率的非配对样本不进 NT-Xent 分母。
 ```

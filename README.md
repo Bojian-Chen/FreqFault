@@ -124,6 +124,7 @@ TF-ProFM only:
 contrastive only:
   --contrastive_projection_dim
   --contrastive_temperature
+  --contrastive_diff_sr_negatives
 
 mae only:
   --mae_mask_ratio
@@ -165,9 +166,11 @@ train data augmentation:
 --mae_decoder_heads 4
 --contrastive_projection_dim 64
 --contrastive_temperature 0.07
+--contrastive_diff_sr_negatives false
 ```
 
 `--contrastive_projection_dim 0` 表示使用 `model_size` 对应的默认值。  
+`--contrastive_diff_sr_negatives` 打开后，NT-Xent 只把 batch 内推断采样率不同的样本作为负样本；默认关闭，保持标准 batch 内全负样本行为。  
 `--freq_max_bins` 表示 `freq_only/timefreq` 保留前 N 个非 DC FFT bins；0Hz/DC
 bin 总是丢弃。
 

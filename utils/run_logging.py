@@ -29,6 +29,8 @@ def run_core_lines(args):
         "finetune_batch_size: %d" % args.finetune_batch_size,
         "eval_batch_size: %d" % int(getattr(args, "eval_batch_size", 0)),
         "contrastive_projection_dim: %d" % args.contrastive_projection_dim,
+        "contrastive_diff_sr_negatives: %s"
+        % bool(getattr(args, "contrastive_diff_sr_negatives", False)),
         "window_seconds: %.8g" % args.window_seconds,
     ]
     if args.model_arch in ["time_only", "timefreq"]:

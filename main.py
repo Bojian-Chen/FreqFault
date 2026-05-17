@@ -140,6 +140,16 @@ def build_parser():
         default=0.07,
         help="Contrastive only: NT-Xent temperature.",
     )
+    parser.add_argument(
+        "--contrastive_diff_sr_negatives",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help=(
+            "Contrastive only: when enabled, only samples with different inferred "
+            "sample rates are used as batch negatives. The positive pair remains "
+            "each sample's two views."
+        ),
+    )
 
     # Time-branch configuration, used by time_only and timefreq.
     parser.add_argument(

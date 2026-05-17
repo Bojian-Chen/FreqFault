@@ -25,7 +25,7 @@ class NTXentLoss(nn.Module):
         super().__init__()
         self.temperature = temperature
 
-    def forward(self, z1, z2):
+    def forward(self, z1, z2, sample_rate=None):
         if z1.size(0) != z2.size(0):
             raise ValueError("z1 and z2 must have the same batch size")
         if z1.size(0) < 2:
@@ -38,11 +38,31 @@ class NTXentLoss(nn.Module):
 
         logits = torch.matmul(z, z.t()) / self.temperature
         eye = torch.eye(2 * batch_size, device=z.device, dtype=torch.bool)
-        logits = logits.masked_fill(eye, torch.finfo(logits.dtype).min)
 
         labels = torch.arange(2 * batch_size, device=z.device)
         labels = (labels + batch_size) % (2 * batch_size)
+        if sample_rate is None:
+            logits = logits.masked_fill(eye, torch.finfo(logits.dtype).min)
+            return F.cross_entropy(logits, labels)
 
+        sample_rate = sample_rate.to(device=z.device, dtype=torch.float32).view(-1)
+        if sample_rate.numel() != batch_size:
+            raise ValueError(
+                "sample_rate must have batch_size values, got %d for batch_size %d"
+                % (sample_rate.numel(), batch_size)
+            )
+
+        sample_rate = sample_rate.repeat(2)
+        same_rate = torch.isclose(
+            sample_rate.unsqueeze(0),
+            sample_rate.unsqueeze(1),
+            rtol=1e-6,
+            atol=1e-6,
+        )
+        allowed = ~same_rate
+        allowed[torch.arange(2 * batch_size, device=z.device), labels] = True
+        allowed = allowed & ~eye
+        logits = logits.masked_fill(~allowed, torch.finfo(logits.dtype).min)
         return F.cross_entropy(logits, labels)
 
 

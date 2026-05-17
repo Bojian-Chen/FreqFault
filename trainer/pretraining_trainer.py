@@ -71,7 +71,32 @@ def _batch_to_x(batch, device, args):
     return x.float().to(device)
 
 
-def _compute_loss(args, model, criterion, x):
+def _batch_sample_rate(batch, x, device, args):
+    if not bool(getattr(args, "contrastive_diff_sr_negatives", False)):
+        return None
+    if getattr(args, "pretrain_method", "") != "contrastive":
+        return None
+
+    raw_len = None
+    if isinstance(x, dict):
+        raw_len = x.get("raw_len")
+    if raw_len is None and isinstance(batch, dict):
+        raw_len = batch.get("raw_len")
+    if raw_len is None and isinstance(batch, (list, tuple)) and len(batch) >= 3:
+        metadata = batch[2]
+        if isinstance(metadata, dict):
+            raw_len = metadata.get("raw_len")
+
+    if raw_len is None:
+        raise ValueError(
+            "--contrastive_diff_sr_negatives requires raw_len metadata in each batch"
+        )
+
+    raw_len = torch.as_tensor(raw_len, device=device, dtype=torch.float32).view(-1)
+    return raw_len / float(args.window_seconds)
+
+
+def _compute_loss(args, model, criterion, x, sample_rate=None):
     if args.pretrain_method == "mae":
         if is_distributed():
             loss, _, _ = model(x)
@@ -98,7 +123,9 @@ def _compute_loss(args, model, criterion, x):
     if is_distributed():
         z1 = torch.cat(dist_nn.all_gather(z1), dim=0)
         z2 = torch.cat(dist_nn.all_gather(z2), dim=0)
-    return criterion(z1, z2)
+        if sample_rate is not None:
+            sample_rate = torch.cat(dist_nn.all_gather(sample_rate), dim=0)
+    return criterion(z1, z2, sample_rate=sample_rate)
 
 
 def _effective_steps(loader, limit):
@@ -132,11 +159,12 @@ def _run_epoch(args, model, loader, device, epoch, total_epochs,
         enabled=is_main_process(),
     ):
         x = _batch_to_x(batch, device, args)
+        sample_rate = _batch_sample_rate(batch, x, device, args)
 
         if is_train:
             optimizer.zero_grad(set_to_none=True)
             with autocast_context(args, device):
-                loss = _compute_loss(args, model, criterion, x)
+                loss = _compute_loss(args, model, criterion, x, sample_rate=sample_rate)
             optimizer_step(
                 loss,
                 optimizer,
@@ -149,7 +177,7 @@ def _run_epoch(args, model, loader, device, epoch, total_epochs,
         else:
             with torch.no_grad():
                 with autocast_context(args, device):
-                    loss = _compute_loss(args, model, criterion, x)
+                    loss = _compute_loss(args, model, criterion, x, sample_rate=sample_rate)
 
         total_loss += loss.detach().item()
         total_batches += 1
