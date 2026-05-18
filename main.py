@@ -43,13 +43,13 @@ def build_parser():
     parser.add_argument(
         "--pretrain_data_ids",
         nargs="*",
-        # default=['CWRU', 'FEMTO', 'XJTUSY', 'UO', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'HITSM_SpectraQuest', 'HITSM_self_built'],
+        # default=['CWRU', 'FEMTO', 'XJTUSY', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'HITSM_SpectraQuest', 'HITSM_self_built'],
         # default=['CWRU', 'FEMTO', 'HITSM_self_built', 'HITSM_SpectraQuest', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'PU', 'TORINO_FD', 'UO', 'XJTUSY','mixed'],
         # default=['CWRU', 'FEMTO', 'HITSM_self_built', 'HITSM_SpectraQuest', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'PU', 'TORINO_FD', 'UO', 'XJTUSY'],
         # default=['CWRU_12k','CWRU_48K', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23', 'JNU','FEMTO','SEU','HUST24'],
         # default=['CWRU_12k','CWRU_48k', 'DIRG', 'XJTU','SEU', 'HUST24', 'FEMTO'],
-        # default  = ['CWRU_12k','CWRU_48k', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23','FEMTO','HUST24', 'HUST_gear', 'MFPT_sr48828', 'MFPT_sr97656', 'HIT23'],
-        default  = ['CWRU_12k','CWRU_48k', 'DIRG', 'FEMTO'],
+        default  = ['CWRU_12k','CWRU_48k', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23','FEMTO','HUST24', 'HUST_gear', 'MFPT_sr48828', 'MFPT_sr97656', 'HIT23'],
+        # default  = ['CWRU_12k','CWRU_48k', 'DIRG', 'FEMTO'],
         help="Dataset folders under pretrain_data_dir. Empty means auto-detect all.",
     )
     parser.add_argument(
@@ -57,13 +57,15 @@ def build_parser():
         nargs="*",
         # default=['PU','JNU', 'SEU_Bearing', 'SEU_Gear', 'SDUST_Bearing_2channel', 'SDUST_Gear_2channel', 'WT'],
         default= ['PU','JNU', 'SEU_Bearing', 'SEU_Gear'],
+        # default= ['PU','IMS_FD'],
+        # default=[ 'SDUST_Bearing_2channel', 'SDUST_Gear_2channel', 'WT'],
         help="Dataset folders under finetune_data_dir. Empty means auto-detect all.",
     )
     # Backbone model configuration.
     parser.add_argument(
         "--model_arch",
         choices=["unifault", "time_only", "freq_only", "timefreq", "stft_vit", "TF-ProFM"],
-        default="time_only",
+        default="timefreq",
         help=(
             "Backbone architecture: unifault, time_only, freq_only, "
             "timefreq, stft_vit, or TF-ProFM."
@@ -155,7 +157,7 @@ def build_parser():
     parser.add_argument(
         "--time_patch_seconds",
         type=float,
-        default=0.005,
+        default=0.00625,
         help=(
             "time_only/timefreq: physical duration of each time-domain token "
             "before patch-internal aggregation."
@@ -180,12 +182,13 @@ def build_parser():
     # Frequency-branch configuration, used by freq_only and timefreq.
     parser.add_argument(
         "--freq_tokenizer",
-        choices=["global_fft", "patch_fft"],
-        default="global_fft",
+        choices=["global_fft", "patch_fft", "fft_patch_conv"],
+        default="fft_patch_conv",
         help=(
             "freq_only/timefreq: frequency tokenizer mode. global_fft keeps the "
             "existing one-global-FFT-bin-per-token path; patch_fft builds "
-            "frequency patch tokens from physical-time local FFTs."
+            "frequency patch tokens from physical-time local FFTs; "
+            "fft_patch_conv builds fixed-bin patches from a global FFT with Conv1d."
         ),
     )
     parser.add_argument(
@@ -202,6 +205,15 @@ def build_parser():
         type=int,
         default=4,
         help="freq_only/timefreq: number of Transformer layers in the frequency branch.",
+    )
+    parser.add_argument(
+        "--freq_patch_size",
+        type=int,
+        default=16,
+        help=(
+            "fft_patch_conv only: fixed number of non-DC FFT bins per frequency "
+            "patch. Conv1d uses kernel_size=stride=freq_patch_size."
+        ),
     )
     parser.add_argument(
         "--freq_bin_dropout",
@@ -382,7 +394,7 @@ def build_parser():
     parser.add_argument(
         "--train_acc_patience_before_val",
         type=int,
-        default=5,
+        default=0,
         help=(
             "Fine-tuning: run validation every epoch only after train accuracy has "
             "not improved for this many epochs. Use 0 to validate every epoch."
@@ -440,7 +452,7 @@ def build_parser():
     # Checkpoint, output, and runtime settings.
     parser.add_argument("--pretrained_path", type=str, 
                         # default="log/TPFFT/unifault/all_unifault_tiny_len1024_pre_CWRU-FEMTO-XJTUSY-UO-IMS_FD-KAIST1-KAIST2-KAIST3-MFPT-HITSM_SpectraQuest-HITSM_self_built_ft_PU_20260505_204207/pretrain/best_pretrain.pt"
-                        default="log/TPFFT/time_only/all_time_only_tiny_tp0.005_taattention_pre_CWRU_12k-CWRU_48k-DIRG-FEMTO_ft_PU-JNU-SEU_Bearing-SEU_Gear_20260517_205250/pretrain/best_pretrain.pt"
+                        default=""
                         )
     parser.add_argument(
         "--pretrained_run",

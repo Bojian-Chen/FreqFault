@@ -77,15 +77,19 @@ def configure_model_arch(args):
         if int(getattr(args, "time_fft_recon_bins", 0)) < 0:
             raise ValueError("time_fft_recon_bins must be >= 0")
     freq_tokenizer = getattr(args, "freq_tokenizer", "global_fft")
-    if freq_tokenizer not in ["global_fft", "patch_fft"]:
-        raise ValueError("freq_tokenizer must be global_fft or patch_fft")
-    if freq_tokenizer == "patch_fft":
+    model_fft_tokenizers = ["patch_fft", "fft_patch_conv"]
+    if freq_tokenizer not in ["global_fft"] + model_fft_tokenizers:
+        raise ValueError("freq_tokenizer must be global_fft, patch_fft, or fft_patch_conv")
+    if int(getattr(args, "freq_max_bins", 0)) < 0:
+        raise ValueError("freq_max_bins must be >= 0")
+    if freq_tokenizer in model_fft_tokenizers:
         if args.model_arch not in ["freq_only", "timefreq"]:
-            raise ValueError("patch_fft freq_tokenizer is only supported for freq_only/timefreq")
+            raise ValueError("%s freq_tokenizer is only supported for freq_only/timefreq" % freq_tokenizer)
+        if args.window_seconds <= 0:
+            raise ValueError("window_seconds must be > 0 for %s" % freq_tokenizer)
+    if freq_tokenizer == "patch_fft":
         if args.time_patch_seconds <= 0:
             raise ValueError("time_patch_seconds must be > 0 for patch_fft")
-        if args.window_seconds <= 0:
-            raise ValueError("window_seconds must be > 0 for patch_fft")
         if getattr(args, "patch_fft_window", "rect") not in ["rect", "hann"]:
             raise ValueError("patch_fft_window must be rect or hann")
         if int(getattr(args, "patch_fft_num_queries", 1)) <= 0:
@@ -99,6 +103,9 @@ def configure_model_arch(args):
                 "freq_only patch_fft does not support MAE pretraining; "
                 "use --pretrain_method contrastive or --freq_tokenizer global_fft."
             )
+    if freq_tokenizer == "fft_patch_conv":
+        if int(getattr(args, "freq_patch_size", 0)) <= 0:
+            raise ValueError("freq_patch_size must be > 0 for fft_patch_conv")
     if args.model_arch == "time_only":
         args.input_domain = "time_masked"
         if args.time_patch_seconds <= 0:
@@ -106,11 +113,11 @@ def configure_model_arch(args):
         if args.window_seconds <= 0:
             raise ValueError("window_seconds must be > 0 for %s" % args.model_arch)
     elif args.model_arch == "freq_only":
-        args.input_domain = "time_masked" if freq_tokenizer == "patch_fft" else "fft_mag"
+        args.input_domain = "time_masked" if freq_tokenizer in model_fft_tokenizers else "fft_mag"
         if args.window_seconds <= 0:
             raise ValueError("window_seconds must be > 0 for %s" % args.model_arch)
     elif args.model_arch == "timefreq":
-        args.input_domain = "time_masked" if freq_tokenizer == "patch_fft" else "timefreq"
+        args.input_domain = "time_masked" if freq_tokenizer in model_fft_tokenizers else "timefreq"
         if args.pretrain_method == "mae":
             raise ValueError(
                 "timefreq uses cross-modal contrastive pretraining; "
@@ -634,6 +641,11 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
                         str(getattr(args, "patch_fft_log_magnitude", True)),
                         int(getattr(args, "patch_fft_num_queries", 1)),
                     )
+                )
+            if getattr(args, "freq_tokenizer", "global_fft") == "fft_patch_conv":
+                print(
+                    "  FFT patch conv: freq_patch_size=%d"
+                    % int(getattr(args, "freq_patch_size", 16))
                 )
         if args.model_arch == "stft_vit":
             print(

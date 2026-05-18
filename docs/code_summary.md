@@ -56,8 +56,8 @@ MoE 路径已经废弃，不再作为有效 `model_arch` 暴露。
 ```text
 unifault  -> input_domain=time
 time_only -> input_domain=time_masked
-freq_only -> input_domain=fft_mag
-timefreq  -> input_domain=timefreq
+freq_only -> input_domain=fft_mag，模型内 FFT tokenizer 时为 time_masked
+timefreq  -> input_domain=timefreq，模型内 FFT tokenizer 时为 time_masked
 stft_vit  -> input_domain=stft
 ```
 
@@ -183,7 +183,8 @@ time_tokens [B, T, D]
 
 ## 6. 频域分支
 
-频域分支由 `FrequencyBinTokenizer` 和 `freq_encoder` 组成。
+频域分支由 `freq_tokenizer` 和 `freq_encoder` 组成，当前支持三种 tokenizer：
+`global_fft`、`patch_fft`、`fft_patch_conv`。
 
 频域输入在 collate 阶段先丢弃 0Hz/DC bin，并截断：
 
@@ -192,7 +193,7 @@ freq_x [B, C, F]
 F = freq_max_bins，或 freq_max_bins=0 时保留 batch 内全部非 DC bins
 ```
 
-每个 FFT bin 作为一个 token：
+`global_fft` 每个 FFT bin 作为一个 token：
 
 ```text
 freq_x [B, C, F]
@@ -206,8 +207,29 @@ freq_x [B, C, F]
 -> freq_feature [B, D]
 ```
 
+`patch_fft` 使用模型内时域输入，按物理时间 patch 做局部 FFT，再通过
+learnable query attention 聚合每个时间 patch 内的频率 bin token。
+
+`fft_patch_conv` 使用模型内时域输入做全局 FFT：
+
+```text
+time_x/time_mask
+-> abs(rFFT(valid time_x))
+-> drop DC, keep first freq_max_bins non-DC bins
+-> pad to multiple of freq_patch_size
+-> concatenate [magnitude, log-frequency coordinate]
+-> Conv1d(2 -> D, kernel_size=freq_patch_size, stride=freq_patch_size)
+-> freq patch tokens [B*C, num_freq_patches, D]
+-> freq_encoder
+-> masked mean
+-> channel mean
+-> freq_feature [B, D]
+```
+
 频域 attention 的显存主要随 `B * heads * F * F` 增长，因此
-`--freq_max_bins` 是控制频域显存的重要参数。
+`global_fft` 的 `--freq_max_bins` 是控制频域显存的重要参数。
+`fft_patch_conv` 的 Transformer token 数约为
+`ceil(freq_max_bins / freq_patch_size)`。
 
 ## 7. 预训练
 
@@ -266,10 +288,16 @@ time_only:
   -> MAE decoder reconstruct masked aggregated time tokens
 
 freq_only:
-  freq_x/freq_mask -> FrequencyBinTokenizer -> freq bin tokens
-  -> random mask valid non-DC bins
-  -> freq_encoder visible tokens
-  -> MAE decoder reconstruct masked raw channel amplitudes [C]
+  global_fft:
+    freq_x/freq_mask -> FrequencyBinTokenizer -> freq bin tokens
+    -> random mask valid non-DC bins
+    -> freq_encoder visible tokens
+    -> MAE decoder reconstruct masked raw channel amplitudes [C]
+  fft_patch_conv:
+    time_x/time_mask -> FFTPatchConvTokenizer -> freq patch tokens
+    -> random mask valid frequency patches
+    -> freq_encoder visible tokens
+    -> MAE decoder reconstruct masked raw FFT magnitude patches
 
 stft_vit:
   stft_x/masks -> per-band STFT patches
@@ -468,6 +496,7 @@ time_only/timefreq:
 
 freq_only/timefreq:
   --freq_max_bins
+  --freq_patch_size
   --freq_transformer_layers
 
 freq_only/stft_vit contrastive augmentation:
@@ -518,6 +547,7 @@ TPFFT：
 --time_patch_seconds 0.005
 --time_patch_aggregation rbf
 --freq_max_bins 600
+--freq_patch_size 16
 --freq_bin_dropout 0.05
 --time_transformer_layers 4
 --freq_transformer_layers 4

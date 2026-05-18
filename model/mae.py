@@ -11,6 +11,7 @@ from .stft_vit import _parse_band_edges
 from .stft_vit import _flatten_stft_channels
 from .stft_vit import _single_channel_args as _single_channel_stft_args
 from .time_frequency import ContinuousTimeTokenizer
+from .time_frequency import FFTPatchConvTokenizer
 from .time_frequency import FrequencyBinTokenizer
 from .time_frequency import _flatten_channel_samples
 from .time_frequency import _make_transformer_encoder
@@ -372,7 +373,7 @@ class MaskedAutoencoderTimeOnly(nn.Module):
 
 
 class MaskedAutoencoderFrequencyOnly(nn.Module):
-    """MAE over non-DC FFT bin tokens."""
+    """MAE over non-DC FFT bin tokens or fixed-bin FFT patches."""
 
     def __init__(self, args):
         super().__init__()
@@ -384,7 +385,15 @@ class MaskedAutoencoderFrequencyOnly(nn.Module):
             raise ValueError("mae_mask_ratio must be in (0, 1)")
 
         branch_args = _single_channel_timefreq_args(args)
-        self.freq_tokenizer = FrequencyBinTokenizer(branch_args)
+        self.use_fft_patch_conv = (
+            getattr(args, "freq_tokenizer", "global_fft") == "fft_patch_conv"
+        )
+        if self.use_fft_patch_conv:
+            self.freq_tokenizer = FFTPatchConvTokenizer(branch_args)
+            decoder_target_dim = self.freq_tokenizer.patch_size
+        else:
+            self.freq_tokenizer = FrequencyBinTokenizer(branch_args)
+            decoder_target_dim = self.num_channels
         freq_layers = int(getattr(args, "freq_transformer_layers", args.depth))
         self.freq_encoder = _make_transformer_encoder(
             self.embed_dim,
@@ -392,17 +401,59 @@ class MaskedAutoencoderFrequencyOnly(nn.Module):
             freq_layers,
             float(args.dropout),
         )
-        self.decoder = _SequenceMAEDecoder(self.embed_dim, self.num_channels, args)
+        self.decoder = _SequenceMAEDecoder(self.embed_dim, decoder_target_dim, args)
 
     def _unpack(self, batch):
         if not isinstance(batch, dict):
             raise TypeError("freq_only MAE expects a dict batch from pad_frequency_collate")
+        if self.use_fft_patch_conv:
+            time_x = batch.get("time_x")
+            if time_x is None:
+                raise KeyError(
+                    "freq_only MAE with --freq_tokenizer fft_patch_conv expects "
+                    "a batch containing time_x/time_mask"
+                )
+            return time_x, batch.get("time_mask")
         freq_x = batch.get("freq_x", batch.get("x"))
         if freq_x is None:
             raise KeyError("freq_only MAE batch must contain freq_x")
         return freq_x, batch.get("freq_mask")
 
+    def _forward_fft_patch_conv(self, batch):
+        time_x, time_mask = self._unpack(batch)
+        time_x, time_mask, _, _ = _flatten_channel_samples(time_x, time_mask)
+        source_tokens, token_mask = self.freq_tokenizer(time_x, time_mask=time_mask)
+        target, _, bin_patch_mask = self.freq_tokenizer.spectrum_patches(
+            time_x,
+            time_mask=time_mask,
+        )
+        target = target.detach()
+
+        keep_indices, keep_mask, mask = _random_mask_valid(token_mask, self.mask_ratio)
+        visible_tokens = _gather_tokens(source_tokens, keep_indices, keep_mask)
+        encoded = self.freq_encoder(
+            visible_tokens,
+            src_key_padding_mask=_safe_key_padding_mask(keep_mask),
+        )
+        pos_embed = _index_pos_embed(
+            source_tokens.size(0),
+            source_tokens.size(1),
+            int(self.args.mae_decoder_embed_dim),
+            source_tokens.device,
+            source_tokens.dtype,
+        )
+        pred = self.decoder(encoded, keep_indices, keep_mask, token_mask, pos_embed)
+
+        weights = mask.unsqueeze(-1).to(dtype=pred.dtype)
+        weights = weights * bin_patch_mask.to(device=pred.device, dtype=pred.dtype)
+        loss = ((pred.float() - target.float()) ** 2 * weights.float()).sum()
+        loss = loss / weights.sum().clamp_min(1.0).float()
+        return loss, pred, mask
+
     def forward(self, batch):
+        if self.use_fft_patch_conv:
+            return self._forward_fft_patch_conv(batch)
+
         freq_x, freq_mask = self._unpack(batch)
         freq_x, freq_mask, _, _ = _flatten_channel_samples(freq_x, freq_mask)
         source_tokens, token_mask = self.freq_tokenizer(freq_x, freq_mask=freq_mask)
