@@ -1,0 +1,169 @@
+# AGENT.md
+
+This file is the local runbook for agents working in `PHMFD`. It documents the
+current CLI organization and the checks that should be run after edits.
+
+## Project Entry Points
+
+- Main training entry: `main.py`
+- Training orchestration: `trainer/trainer.py`
+- Pretraining loop: `trainer/pretraining_trainer.py`
+- Fine-tuning loop: `trainer/fine_tuning_trainer.py`
+- Model factory: `model/factory.py`
+- CLI argument modules: `cli_args/`
+
+## CLI Argument Layout
+
+Keep `main.py` focused on run-level choices that users usually need to see
+immediately:
+
+- `--config`
+- `--stage`
+- `--model_arch`
+- `--pretrain_data_dir`
+- `--finetune_data_dir`
+- `--pretrain_data_ids`
+- `--finetune_data_ids`
+
+Put the rest of the arguments in `cli_args/`:
+
+- `cli_args/data.py`: data preprocessing and augmentation only.
+- `cli_args/model_arch.py`: shared model parameters such as `model_size`,
+  `dropout`, and `window_seconds`; it also registers model-specific argument
+  modules.
+- `cli_args/unifault.py`: UniFault-only arguments.
+- `cli_args/time_frequency.py`: `time_only`, `freq_only`, and `timefreq`
+  branch arguments.
+- `cli_args/stft_vit.py`: STFT-ViT-only arguments.
+- `cli_args/tf_profm.py`: TF-ProFM-only arguments.
+- `cli_args/pretraining.py`: pretraining objective arguments, including
+  contrastive, MAE, and `time_fft_recon`.
+- `cli_args/optimization.py`: batch sizes, epochs, optimizer, scheduler,
+  gradient clipping, and early stopping.
+- `cli_args/runtime.py`: checkpoint/output paths, device/DDP settings,
+  precision, and debug batch limits.
+
+When adding a new CLI argument, put it in the narrowest relevant module. Only
+add it to `main.py` if it is a top-level run selection or a dataset/path choice
+that should be obvious at launch time.
+
+## Model Architecture Rules
+
+`--model_arch` is intentionally defined in `main.py` for visibility.
+
+When adding a new architecture:
+
+1. Add the new choice to `--model_arch` in `main.py`.
+2. Add architecture-specific CLI arguments in a new or existing file under
+   `cli_args/`.
+3. Register that argument function from `cli_args/model_arch.py`.
+4. Update `trainer/trainer.py::configure_model_arch`.
+5. Update `model/factory.py`.
+6. Add or update model implementation files under `model/`.
+7. Run the validation commands below.
+
+Do not rename existing CLI flags unless all saved `args.yaml`, README examples,
+and scripts are updated together.
+
+## Config Loading Contract
+
+`parse_args()` first builds the full parser, reads `--config`, loads YAML
+defaults with `utils.config.load_yaml_config`, filters unknown keys, and then
+sets parser defaults before the final parse.
+
+Because of this, every CLI argument must be registered before `parse_args()`
+loads config defaults. Avoid late argument registration outside `build_parser()`.
+
+## Validation Commands
+
+After CLI or import changes, run:
+
+```bash
+python -m py_compile main.py cli_args/*.py
+python main.py --help
+```
+
+To confirm a refactor did not change defaults or choices compared with the
+current Git `HEAD` version of `main.py`, run:
+
+```bash
+python - <<'PY'
+import subprocess
+from main import build_parser as current_build_parser
+
+source = subprocess.check_output(["git", "show", "HEAD:main.py"], text=True)
+namespace = {"__name__": "original_main"}
+exec(compile(source, "HEAD:main.py", "exec"), namespace)
+
+original_parser = namespace["build_parser"]()
+current_parser = current_build_parser()
+
+def defaults(parser):
+    result = {}
+    choices = {}
+    for action in parser._actions:
+        if action.dest == "help":
+            continue
+        result[action.dest] = action.default
+        choices[action.dest] = (
+            list(action.choices) if action.choices is not None else None
+        )
+    return result, choices
+
+old_defaults, old_choices = defaults(original_parser)
+new_defaults, new_choices = defaults(current_parser)
+
+problems = []
+for key in sorted(set(old_defaults) | set(new_defaults)):
+    if old_defaults.get(key) != new_defaults.get(key):
+        problems.append((key, old_defaults.get(key), new_defaults.get(key)))
+    if old_choices.get(key) != new_choices.get(key):
+        problems.append((key + ".choices", old_choices.get(key), new_choices.get(key)))
+
+print("default/choice differences:", len(problems))
+for item in problems:
+    print(item)
+PY
+```
+
+For training smoke tests, prefer tiny debug runs by setting batch limits, for
+example:
+
+```bash
+python main.py \
+  --stage finetune \
+  --model_arch timefreq \
+  --limit_train_batches 1 \
+  --limit_val_batches 1 \
+  --limit_test_batches 1 \
+  --no_save_logs
+```
+
+Only run full training when explicitly needed.
+
+## Distributed Runtime Notes
+
+`--devices` controls single-node GPU selection. With multiple device IDs,
+`main.py` uses `torch.multiprocessing.spawn` and sets:
+
+- `LOCAL_RANK`
+- `RANK`
+- `WORLD_SIZE`
+- `MASTER_ADDR`
+- `MASTER_PORT`
+
+For normal single-GPU or CPU runs, `--master_addr` and `--master_port` usually
+do not matter. Change `--master_port` when the default port is occupied.
+
+## Editing Guidelines
+
+- Preserve existing CLI names and defaults unless the user explicitly asks for
+  behavior changes.
+- Keep refactors behavior-preserving and verify with parser default/choice
+  comparison when possible.
+- Whenever CLI layout, launch behavior, validation commands, or project workflow
+  conventions change, update both `README.md` and this `AGENT.md` in the same
+  change.
+- Use `rg` for search.
+- Keep comments short and useful.
+- Do not revert unrelated user changes in the working tree.

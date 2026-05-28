@@ -77,13 +77,52 @@ python main.py \
 python main.py --model_arch time_only --devices 1
 ```
 
+## 参数组织
+
+`main.py` 只保留最常用、启动时最需要确认的入口参数：
+
+```text
+--config
+--stage
+--model_arch
+--pretrain_data_dir
+--finetune_data_dir
+--pretrain_data_ids
+--finetune_data_ids
+```
+
+其他参数按职责拆到 `cli_args/`，避免 `main.py` 过长：
+
+```text
+cli_args/data.py          数据归一化与增强
+cli_args/model_arch.py    通用模型参数，并注册各架构子参数
+cli_args/unifault.py      UniFault 专属参数
+cli_args/time_frequency.py time_only/freq_only/timefreq 分支参数
+cli_args/stft_vit.py      STFT-ViT 专属参数
+cli_args/tf_profm.py      TF-ProFM 专属参数
+cli_args/pretraining.py   预训练目标相关参数
+cli_args/optimization.py  batch size、epoch、optimizer、scheduler
+cli_args/runtime.py       checkpoint、输出、设备、DDP、precision、debug limit
+```
+
+新增参数时优先放到对应的 `cli_args/` 子文件里；只有运行入口级选择、
+模型架构选择、数据路径和数据集 ID 这类需要一眼看到的参数放在 `main.py`。
+
 ## 关键参数
 
 参数按适用范围命名：
 
 ```text
-通用:
+入口:
+  --config
+  --stage
   --model_arch
+  --pretrain_data_dir
+  --finetune_data_dir
+  --pretrain_data_ids
+  --finetune_data_ids
+
+通用模型:
   --model_size
   --window_seconds
   --dropout
@@ -136,6 +175,7 @@ mae only:
   --mae_decoder_heads
 
 train data augmentation:
+  --data_normalize
   --augment_methods
   --augment_jitter_std
   --augment_scale_std

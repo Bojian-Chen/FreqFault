@@ -1,0 +1,51 @@
+def add_optimization_arguments(parser):
+    group = parser.add_argument_group("optimization and dataloader configuration")
+    group.add_argument("--pretrain_batch_size", type=int, default=256)
+    group.add_argument("--finetune_batch_size", type=int, default=64)
+    group.add_argument(
+        "--eval_batch_size",
+        type=int,
+        default=512,
+        help=(
+            "Batch size for fine-tuning val/test. Use 0 to reuse "
+            "finetune_batch_size."
+        ),
+    )
+    group.add_argument("--pretrain_epochs", type=int, default=5)
+    group.add_argument("--finetune_epochs", type=int, default=200)
+    group.add_argument("--lr", type=float, default=1e-3)
+    group.add_argument("--weight_decay", type=float, default=1e-5)
+    group.add_argument("--num_workers", type=int, default=16)
+    group.add_argument(
+        "--lr_scheduler",
+        choices=["none", "cosine_warmup"],
+        default="cosine_warmup",
+    )
+    group.add_argument(
+        "--warmup_ratio",
+        type=float,
+        default=0.1,
+        help="Warmup ratio used by cosine warmup scheduler.",
+    )
+    group.add_argument(
+        "--gradient_clip_val",
+        type=float,
+        default=1.0,
+        help="Gradient norm clipping value. Use 0 to disable.",
+    )
+    group.add_argument(
+        "--early_stopping_patience",
+        type=int,
+        default=5,
+        help="Fine-tuning early stopping patience in validation checks. Use 0 to disable.",
+    )
+    group.add_argument(
+        "--train_acc_patience_before_val",
+        type=int,
+        default=0,
+        help=(
+            "Fine-tuning: run validation every epoch only after train accuracy has "
+            "not improved for this many epochs. Use 0 to validate every epoch."
+        ),
+    )
+

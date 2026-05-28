@@ -1,0 +1,17 @@
+def add_tf_profm_arguments(parser):
+    group = parser.add_argument_group("TF-ProFM model configuration")
+    group.add_argument("--tf_profm_input_len", type=int, default=1024)
+    group.add_argument("--tf_profm_patch_len", type=int, default=256)
+    group.add_argument("--tf_profm_num_patches", type=int, default=16)
+    group.add_argument("--tf_profm_d_model", type=int, default=256)
+    group.add_argument("--tf_profm_d_ffn", type=int, default=512)
+    group.add_argument("--tf_profm_layers", type=int, default=6)
+    group.add_argument("--tf_profm_heads", type=int, default=4)
+    group.add_argument("--tf_profm_feature_dim", type=int, default=4096)
+    group.add_argument("--tf_profm_instance_dim", type=int, default=128)
+    group.add_argument("--tf_profm_cluster_dim", type=int, default=32)
+    group.add_argument("--tf_profm_head_hidden", type=int, default=256)
+    group.add_argument("--tf_profm_temperature", type=float, default=0.1)
+    group.add_argument("--tf_profm_time_shift", type=int, default=512)
+    group.add_argument("--tf_profm_noise_std", type=float, default=0.1)
+
