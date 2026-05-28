@@ -30,25 +30,27 @@ def build_parser():
         "--pretrain_data_dir",
         type=str,
         # default="/data1/Unifault_release_v2/Unifault_release_v2/Unifault_release/dataset",
-        default='data/Pretraining/',
+        # default='data/Pretraining/',
+        default="/home/xyc3090/data1/PHMFD-data-prepocessing/Process_data/Pretrain",
         help="Directory containing pretraining dataset folders or direct split files.",
     )
     parser.add_argument(
         "--finetune_data_dir",
         type=str,
-        default="data/Finetuning",
+        # default="data/Finetuning",
         # default="/data1/Unifault_release_v2/Unifault_release_v2/Unifault_release/dataset",
+        default="/home/xyc3090/data1/PHMFD-data-prepocessing/Process_data/Finetune",
         help="Directory containing fine-tuning dataset folders or direct split files.",
     )
     parser.add_argument(
         "--pretrain_data_ids",
         nargs="*",
-        # default=['CWRU', 'FEMTO', 'XJTUSY', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'HITSM_SpectraQuest', 'HITSM_self_built'],
+        default=['CWRU', 'FEMTO', 'XJTUSY', 'IMS_FD', 'KAIST1','KAIST2', 'KAIST3', 'MFPT', 'HITSM_SpectraQuest', 'HITSM_self_built'],
         # default=['CWRU', 'FEMTO', 'HITSM_self_built', 'HITSM_SpectraQuest', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'PU', 'TORINO_FD', 'UO', 'XJTUSY','mixed'],
         # default=['CWRU', 'FEMTO', 'HITSM_self_built', 'HITSM_SpectraQuest', 'IMS_FD', 'KAIST1', 'KAIST2', 'KAIST3', 'MFPT', 'PU', 'TORINO_FD', 'UO', 'XJTUSY'],
         # default=['CWRU_12k','CWRU_48K', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23', 'JNU','FEMTO','SEU','HUST24'],
         # default=['CWRU_12k','CWRU_48k', 'DIRG', 'XJTU','SEU', 'HUST24', 'FEMTO'],
-        default  = ['CWRU_12k','CWRU_48k', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23','FEMTO','HUST24', 'HUST_gear', 'MFPT_sr48828', 'MFPT_sr97656', 'HIT23'],
+        # default  = ['CWRU_12k','CWRU_48k', 'DIRG', 'XJTU', 'Ottawa19', 'Ottawa23','FEMTO','HUST24', 'HUST_gear', 'MFPT_sr48828', 'MFPT_sr97656', 'HIT23'],
         # default  = ['CWRU_12k','CWRU_48k', 'DIRG', 'FEMTO'],
         help="Dataset folders under pretrain_data_dir. Empty means auto-detect all.",
     )
@@ -56,9 +58,11 @@ def build_parser():
         "--finetune_data_ids",
         nargs="*",
         # default=['PU','JNU', 'SEU_Bearing', 'SEU_Gear', 'SDUST_Bearing_2channel', 'SDUST_Gear_2channel', 'WT'],
-        default= ['PU','JNU', 'SEU_Bearing', 'SEU_Gear'],
-        # default= ['PU','IMS_FD'],
+        # default= ['PU','JNU', 'SEU_Bearing', 'SEU_Gear'],
+        # default= ['PU','IMS_FD', "CNC/M01", "CNC/M02", "CNC/M03"],
+        default = ['PU'],
         # default=[ 'SDUST_Bearing_2channel', 'SDUST_Gear_2channel', 'WT'],
+        # default=['PU', 'FEMTO', 'XJTUSY', 'IMS_FD', 'KAIST1', 'MFPT', 'HITSM_SpectraQuest', 'HITSM_self_built'],
         help="Dataset folders under finetune_data_dir. Empty means auto-detect all.",
     )
     # Backbone model configuration.
@@ -183,7 +187,7 @@ def build_parser():
     parser.add_argument(
         "--freq_tokenizer",
         choices=["global_fft", "patch_fft", "fft_patch_conv"],
-        default="fft_patch_conv",
+        default="patch_fft",
         help=(
             "freq_only/timefreq: frequency tokenizer mode. global_fft keeps the "
             "existing one-global-FFT-bin-per-token path; patch_fft builds "
@@ -411,7 +415,7 @@ def build_parser():
             "train_zscore",
             "train_minmax",
         ],
-        default="sample_zscore",
+        default="none",
         help=(
             "Normalization mode: none, per-sample z-score, per-sample min-max, "
             "train-set z-score, or train-set min-max."

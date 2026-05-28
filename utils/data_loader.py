@@ -94,7 +94,8 @@ class ResampleLength:
 
 class FFTMagnitude:
     def __call__(self, x):
-        return torch.fft.rfft(x.float(), dim=-1).abs().contiguous()
+        length = max(1, int(x.shape[-1]))
+        return (torch.fft.rfft(x.float(), dim=-1).abs() / float(length)).contiguous()
 
 
 class TimeFrequencyPair:
@@ -287,7 +288,7 @@ class TimeSeriesAugment:
 
 
 class PerSampleNormalize:
-    def __init__(self, eps=1e-6):
+    def __init__(self, eps=1e-8):
         self.eps = float(eps)
 
     def __call__(self, x):
@@ -297,7 +298,7 @@ class PerSampleNormalize:
 
 
 class PerSampleMinMaxNormalize:
-    def __init__(self, eps=1e-6):
+    def __init__(self, eps=1e-8):
         self.eps = float(eps)
 
     def __call__(self, x):
@@ -307,7 +308,7 @@ class PerSampleMinMaxNormalize:
 
 
 class DatasetStatsNormalize:
-    def __init__(self, mode, stats, eps=1e-6):
+    def __init__(self, mode, stats, eps=1e-8):
         self.mode = mode
         self.stats = stats
         self.eps = float(eps)
@@ -1114,7 +1115,7 @@ def pad_gpu_timefreq_collate(batch, max_freq_bins=600, data_normalize="none",
     }
 
 
-def _normalize_frequency_spectrum(spec, data_normalize, stats=None, eps=1e-6):
+def _normalize_frequency_spectrum(spec, data_normalize, stats=None, eps=1e-8):
     if data_normalize == "sample_zscore":
         mean = spec.mean(dim=-1, keepdim=True)
         std = spec.std(dim=-1, keepdim=True, unbiased=False)
@@ -1175,7 +1176,7 @@ def _gpu_fft_to_frequency(time_x, time_mask, max_freq_bins, data_normalize, stat
         valid_len = int(valid_len_tensor.item())
         indices = torch.nonzero(valid_lengths == valid_len_tensor, as_tuple=False).flatten()
         source = time_x.index_select(0, indices)[..., :valid_len]
-        spec = torch.fft.rfft(source.float(), dim=-1).abs()
+        spec = torch.fft.rfft(source.float(), dim=-1).abs() / float(valid_len)
         spec = _normalize_frequency_spectrum(
             spec,
             data_normalize,

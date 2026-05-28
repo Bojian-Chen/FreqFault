@@ -223,7 +223,10 @@ def _fft_magnitude_targets(time_x, time_mask, output_bins):
     for batch_id, valid_len_tensor in enumerate(valid_lengths):
         valid_len = int(valid_len_tensor.item())
         # Per-sample valid lengths may differ, so rFFT targets are padded/truncated.
-        fft_mag = torch.fft.rfft(time_x[batch_id, 0, :valid_len].float(), dim=-1).abs()
+        fft_mag = (
+            torch.fft.rfft(time_x[batch_id, 0, :valid_len].float(), dim=-1).abs()
+            / float(valid_len)
+        )
         copy_len = min(int(fft_mag.numel()), output_bins)
         if copy_len <= 0:
             continue
@@ -560,7 +563,7 @@ class PatchFFTTokenizer(nn.Module):
                     )
                     segment = segment * window
 
-                spec = torch.fft.rfft(segment, dim=-1).abs()
+                spec = torch.fft.rfft(segment, dim=-1).abs() / float(segment_len)
                 spec = spec[1:]
                 if spec.numel() == 0:
                     continue
@@ -719,7 +722,10 @@ class FFTPatchConvTokenizer(nn.Module):
             if valid_len < 2:
                 continue
 
-            spec = torch.fft.rfft(time_x[batch_id, 0, :valid_len].float(), dim=-1).abs()
+            spec = (
+                torch.fft.rfft(time_x[batch_id, 0, :valid_len].float(), dim=-1).abs()
+                / float(valid_len)
+            )
             spec = spec[1:]
             copy_len = min(int(spec.numel()), freq_len)
             if copy_len <= 0:
