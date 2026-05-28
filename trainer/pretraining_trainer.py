@@ -95,6 +95,17 @@ def _batch_sample_rate(batch, x, device, args):
         )
 
     raw_len = torch.as_tensor(raw_len, device=device, dtype=torch.float32).view(-1)
+    if getattr(args, "model_arch", "") in ["time_only", "freq_only", "timefreq"]:
+        channel_source = x if isinstance(x, dict) else batch
+        num_channels = None
+        if isinstance(channel_source, dict):
+            for key in ["time_x", "freq_x"]:
+                value = channel_source.get(key)
+                if torch.is_tensor(value) and value.ndim >= 3:
+                    num_channels = int(value.shape[1])
+                    break
+        if num_channels is not None and num_channels > 1:
+            raw_len = raw_len.repeat_interleave(num_channels)
     return raw_len / float(args.window_seconds)
 
 

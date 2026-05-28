@@ -23,6 +23,9 @@ TF-ProFM  -> ResampleLength(tf_profm_input_len=2048)
 通道处理遵循 UniFault 的预训练/微调思路：
 
 - 预训练数据默认已经在预处理阶段把通道拆成独立单通道样本。
+- 如果 `time_only/freq_only/timefreq` 的 contrastive 预训练输入仍是多通道，
+  会把 `[B, C, ...]` 展开成 `[B*C, 1, ...]`，每个通道作为独立样本参与
+  contrastive loss，不做通道 mean 融合。
 - 微调遇到多通道样本时，`time_only/freq_only/timefreq/stft_vit` 会把
   `[B, C, ...]` 展开成 `[B*C, 1, ...]`，每个通道独立进入同一个单通道
   encoder，然后把同一样本的 `C` 个通道特征做 mean 融合。
@@ -214,7 +217,10 @@ train data augmentation:
 ```
 
 `--contrastive_projection_dim 0` 表示使用 `model_size` 对应的默认值。  
-`--contrastive_diff_sr_negatives` 打开后，NT-Xent 只把 batch 内推断采样率不同的样本作为负样本；默认关闭，保持标准 batch 内全负样本行为。  
+`--contrastive_diff_sr_negatives` 打开后，NT-Xent 用 `raw_len / window_seconds`
+推断采样率，只把 batch 内采样率不同的样本作为负样本；默认关闭，保持标准
+batch 内全负样本行为。该功能依赖 batch 中存在 `raw_len` metadata；多通道
+contrastive 预训练时会按通道展开到 `[B*C]`。  
 `--time_fft_recon_bins 0` 表示按训练集最大原始窗口长度推断完整 rFFT magnitude 长度，并对短样本右侧 padding；设为正数时使用该固定长度对齐。  
 `--freq_max_bins` 表示 `freq_only/timefreq` 保留前 N 个非 DC FFT bins；0Hz/DC
 bin 总是丢弃。
@@ -269,4 +275,8 @@ data/Finetuning/<dataset>/val.h5 or val.parquet
 data/Finetuning/<dataset>/test.h5 or test.parquet
 ```
 
-更多结构说明见 `docs/code_summary.md`。
+更多结构说明见：
+
+- `docs/code_summary.md`：代码结构总览。
+- `docs/time_frequency_branches.md`：`time_only/freq_only/timefreq` 的实现细节。
+- `docs/timefreq_strategy_notes.md`：`timefreq` 方法策略、消融设计和论文写作思路。

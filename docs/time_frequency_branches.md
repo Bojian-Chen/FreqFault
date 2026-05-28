@@ -55,6 +55,16 @@ False = padding
 -> [B*C, 1, ...]
 -> 同一个 tokenizer / encoder
 -> feature [B*C, D]
+```
+
+在 `contrastive` 预训练的 `cl_pretrain()` 路径中，`time_only/freq_only/timefreq`
+会直接用展开后的 `[B*C, D]` 特征进入 projector 和 loss，每个通道视为一个独立样本，
+不做通道 mean pooling。
+
+在微调/分类的 `forward()` 路径中，才会把通道级特征还原成样本级特征：
+
+```text
+feature [B*C, D]
 -> reshape [B, C, D]
 -> mean over channels
 -> sample feature [B, D]
@@ -416,11 +426,11 @@ freq_x/freq_mask
 预训练时，`timefreq` 不拼接分类特征，而是分别投影：
 
 ```text
-time_feature -> time_projector -> z_time [B, P]
-freq_feature -> freq_projector -> z_freq [B, P]
+time_feature -> time_projector -> z_time [B*C, P]
+freq_feature -> freq_projector -> z_freq [B*C, P]
 ```
 
-`z_time` 和 `z_freq` 表示同一样本的两个模态视图，后续用跨模态对比学习对齐。
+`z_time` 和 `z_freq` 表示同一通道样本的两个模态视图，后续用跨模态对比学习对齐。
 
 ## 6. 对比学习
 
@@ -443,8 +453,8 @@ view 2:
 两路增强都经过同一个时域 encoder 和同一个 `time_projector`：
 
 ```text
-view1 -> time_feature1 -> time_projector -> z1 [B, P]
-view2 -> time_feature2 -> time_projector -> z2 [B, P]
+view1 -> time_feature1 -> time_projector -> z1 [B*C, P]
+view2 -> time_feature2 -> time_projector -> z2 [B*C, P]
 ```
 
 ### 6.2 freq_only
@@ -462,8 +472,8 @@ view 2:
 其中 `bin_dropout` 会随机把部分频率 bin 置零，但 padding bin 仍由 `freq_mask` 控制。两路增强共享同一个频域 encoder 和 `freq_projector`：
 
 ```text
-view1 -> freq_feature1 -> freq_projector -> z1 [B, P]
-view2 -> freq_feature2 -> freq_projector -> z2 [B, P]
+view1 -> freq_feature1 -> freq_projector -> z1 [B*C, P]
+view2 -> freq_feature2 -> freq_projector -> z2 [B*C, P]
 ```
 
 ### 6.3 timefreq
@@ -471,11 +481,11 @@ view2 -> freq_feature2 -> freq_projector -> z2 [B, P]
 `timefreq` 的正样本不是两路随机增强，而是同一样本的时域表示和频域表示：
 
 ```text
-time_x -> time_feature -> time_projector -> z_time [B, P]
-freq_x -> freq_feature -> freq_projector -> z_freq [B, P]
+time_x -> time_feature -> time_projector -> z_time [B*C, P]
+freq_x -> freq_feature -> freq_projector -> z_freq [B*C, P]
 ```
 
-第 `b` 个样本的 `z_time[b]` 与 `z_freq[b]` 是正样本对，batch 中其他样本的表示是负样本。
+第 `i` 个展开后的通道样本的 `z_time[i]` 与 `z_freq[i]` 是正样本对，batch 中其他展开样本的表示是负样本。
 
 ### 6.4 projector
 
@@ -500,21 +510,23 @@ z = normalize(z, dim=1)
 `NTXentLoss(z1, z2)` 要求：
 
 ```text
-z1 [B, P]
-z2 [B, P]
-B >= 2
+z1 [N, P]
+z2 [N, P]
+N >= 2
 ```
+
+在多通道 contrastive 预训练中，`N = B*C`。
 
 loss 内部先拼接两个 view：
 
 ```text
-z = concat([z1, z2], dim=0)  # [2B, P]
+z = concat([z1, z2], dim=0)  # [2N, P]
 ```
 
 然后计算相似度矩阵：
 
 ```text
-logits = z @ z.T / temperature  # [2B, 2B]
+logits = z @ z.T / temperature  # [2N, 2N]
 ```
 
 对角线表示样本和自身的相似度，会被屏蔽掉：
@@ -526,7 +538,7 @@ logits[i, i] = -inf
 正样本标签按如下规则生成：
 
 ```text
-label[i] = (i + B) % (2B)
+label[i] = (i + N) % (2N)
 ```
 
 也就是说：
@@ -539,7 +551,7 @@ z2[0] 的正样本是 z1[0]
 z2[1] 的正样本是 z1[1]
 ```
 
-除自身和对应正样本外，`2B - 2` 个向量都作为负样本。最终对 `2B` 行 logits 做 cross entropy：
+除自身和对应正样本外，默认 `2N - 2` 个向量都作为负样本。最终对 `2N` 行 logits 做 cross entropy：
 
 ```text
 loss = CrossEntropy(logits, labels)
@@ -547,7 +559,35 @@ loss = CrossEntropy(logits, labels)
 
 `temperature` 越小，模型越强调相似度差异；默认由 `--contrastive_temperature` 控制。
 
-### 6.6 DDP 下的对比 batch
+### 6.6 Different-sample-rate negatives
+
+`--contrastive_diff_sr_negatives` 打开后，`trainer/pretraining_trainer.py`
+会从 batch metadata 中读取 `raw_len`，并用：
+
+```text
+sample_rate = raw_len / window_seconds
+```
+
+推断每个样本的采样率。`NTXentLoss` 随后只允许采样率不同的非配对样本进入
+负样本分母；同采样率的非配对样本会被 mask 掉。正样本对不受这个过滤影响。
+
+在多通道 contrastive 预训练中，`cl_pretrain()` 返回的是通道级 embedding：
+
+```text
+z1 [B*C, P]
+z2 [B*C, P]
+```
+
+因此 `sample_rate` 也会按通道重复：
+
+```text
+raw_len [B] -> sample_rate [B*C]
+```
+
+这样 loss 的样本数 `N` 与通道级 embedding 对齐。该功能依赖 batch 中存在
+`raw_len` metadata；如果打开参数但没有 `raw_len`，训练会直接报错。
+
+### 6.7 DDP 下的对比 batch
 
 分布式训练时，每张卡先计算本地的 `z1/z2`。在计算 loss 前，代码会：
 

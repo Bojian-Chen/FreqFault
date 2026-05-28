@@ -868,7 +868,7 @@ class TimeOnlyBackbone(nn.Module, TimeFrequencyFeatureMixin):
             scale_std=self.scale_std,
             jitter_std=self.jitter_std,
         )
-        x_aug1, mask1, batch_size, num_channels = _flatten_channel_samples(
+        x_aug1, mask1, _, _ = _flatten_channel_samples(
             x_aug1,
             time_mask,
         )
@@ -878,8 +878,6 @@ class TimeOnlyBackbone(nn.Module, TimeFrequencyFeatureMixin):
         )
         feature1 = self.encode_time_feature(x_aug1, time_mask=mask1)
         feature2 = self.encode_time_feature(x_aug2, time_mask=mask2)
-        feature1 = _mean_channel_features(feature1, batch_size, num_channels)
-        feature2 = _mean_channel_features(feature2, batch_size, num_channels)
         z1 = self.time_projector(feature1)
         z2 = self.time_projector(feature2)
         return F.normalize(z1, dim=1), F.normalize(z2, dim=1)
@@ -1015,7 +1013,7 @@ class FrequencyOnlyBackbone(nn.Module, TimeFrequencyFeatureMixin):
                 scale_std=self.scale_std,
                 jitter_std=self.jitter_std,
             )
-            x_aug1, mask1, batch_size, num_channels = _flatten_channel_samples(
+            x_aug1, mask1, _, _ = _flatten_channel_samples(
                 x_aug1,
                 time_mask,
             )
@@ -1025,8 +1023,6 @@ class FrequencyOnlyBackbone(nn.Module, TimeFrequencyFeatureMixin):
             )
             feature1 = self.encode_patch_frequency_feature(x_aug1, time_mask=mask1)
             feature2 = self.encode_patch_frequency_feature(x_aug2, time_mask=mask2)
-            feature1 = _mean_channel_features(feature1, batch_size, num_channels)
-            feature2 = _mean_channel_features(feature2, batch_size, num_channels)
             z1 = self.freq_projector(feature1)
             z2 = self.freq_projector(feature2)
             return F.normalize(z1, dim=1), F.normalize(z2, dim=1)
@@ -1044,7 +1040,7 @@ class FrequencyOnlyBackbone(nn.Module, TimeFrequencyFeatureMixin):
             scale_std=self.scale_std,
             bin_dropout=self.freq_bin_dropout,
         )
-        x_aug1, mask1, batch_size, num_channels = _flatten_channel_samples(
+        x_aug1, mask1, _, _ = _flatten_channel_samples(
             x_aug1,
             freq_mask,
         )
@@ -1054,8 +1050,6 @@ class FrequencyOnlyBackbone(nn.Module, TimeFrequencyFeatureMixin):
         )
         feature1 = self.encode_frequency_feature(x_aug1, freq_mask=mask1)
         feature2 = self.encode_frequency_feature(x_aug2, freq_mask=mask2)
-        feature1 = _mean_channel_features(feature1, batch_size, num_channels)
-        feature2 = _mean_channel_features(feature2, batch_size, num_channels)
         z1 = self.freq_projector(feature1)
         z2 = self.freq_projector(feature2)
         return F.normalize(z1, dim=1), F.normalize(z2, dim=1)
@@ -1160,27 +1154,19 @@ class TimeFrequencyBackbone(nn.Module, TimeFrequencyFeatureMixin):
 
     def cl_pretrain(self, batch):
         time_x, time_mask, freq_x, freq_mask = self._unpack(batch)
-        time_x, time_mask, batch_size, num_channels = _flatten_channel_samples(
+        time_x, time_mask, _, _ = _flatten_channel_samples(
             time_x,
             time_mask,
         )
         time_feature = self.encode_time_feature(time_x, time_mask=time_mask)
         if self.use_model_fft:
             freq_feature = self.encode_patch_frequency_feature(time_x, time_mask=time_mask)
-            freq_batch_size = batch_size
-            freq_num_channels = num_channels
         else:
-            freq_x, freq_mask, freq_batch_size, freq_num_channels = _flatten_channel_samples(
+            freq_x, freq_mask, _, _ = _flatten_channel_samples(
                 freq_x,
                 freq_mask,
             )
             freq_feature = self.encode_frequency_feature(freq_x, freq_mask=freq_mask)
-        time_feature = _mean_channel_features(time_feature, batch_size, num_channels)
-        freq_feature = _mean_channel_features(
-            freq_feature,
-            freq_batch_size,
-            freq_num_channels,
-        )
         z_time = self.time_projector(time_feature)
         z_freq = self.freq_projector(freq_feature)
         return F.normalize(z_time, dim=1), F.normalize(z_freq, dim=1)

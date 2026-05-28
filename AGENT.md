@@ -12,6 +12,16 @@ current CLI organization and the checks that should be run after edits.
 - Model factory: `model/factory.py`
 - CLI argument modules: `cli_args/`
 
+## Documentation Map
+
+- `README.md`: user-facing usage, supported architectures, key arguments, and
+  links to deeper docs.
+- `docs/code_summary.md`: broad codebase structure and data-to-training flow.
+- `docs/time_frequency_branches.md`: implementation details for
+  `time_only`, `freq_only`, and `timefreq`.
+- `docs/timefreq_strategy_notes.md`: strategy notes for reviewing the
+  time/frequency method evolution and drafting paper sections.
+
 ## CLI Argument Layout
 
 Keep `main.py` focused on run-level choices that users usually need to see
@@ -164,6 +174,8 @@ do not matter. Change `--master_port` when the default port is occupied.
 - Whenever CLI layout, launch behavior, validation commands, or project workflow
   conventions change, update both `README.md` and this `AGENT.md` in the same
   change.
+- Whenever model/training behavior changes, update the relevant files under
+  `docs/` and add or adjust the corresponding README links when useful.
 - Use `rg` for search.
 - Keep comments short and useful.
 - Do not revert unrelated user changes in the working tree.
