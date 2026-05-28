@@ -1,6 +1,7 @@
 import os
 
 import torch
+import torch.distributed as dist
 import torch.distributed.nn.functional as dist_nn
 import torch.nn as nn
 
@@ -23,6 +24,49 @@ from utils.precision import optimizer_step
 from utils.progress import iter_batches
 from utils.run_logging import run_core_lines
 from utils.scheduler import build_scheduler
+
+
+def _all_gather_variable_first_dim(tensor, differentiable=True):
+    if not is_distributed():
+        return tensor
+    if tensor.ndim == 0:
+        tensor = tensor.view(1)
+
+    local_size = torch.tensor(
+        [int(tensor.shape[0])],
+        device=tensor.device,
+        dtype=torch.long,
+    )
+    size_tensors = [
+        torch.zeros_like(local_size)
+        for _ in range(dist.get_world_size())
+    ]
+    dist.all_gather(size_tensors, local_size)
+    sizes = [int(size.item()) for size in size_tensors]
+    max_size = max(sizes)
+
+    if int(tensor.shape[0]) < max_size:
+        pad_shape = (max_size - int(tensor.shape[0]),) + tuple(tensor.shape[1:])
+        padding = tensor.new_zeros(pad_shape)
+        tensor = torch.cat([tensor, padding], dim=0)
+
+    if differentiable:
+        gathered = dist_nn.all_gather(tensor)
+    else:
+        gathered = [
+            torch.zeros_like(tensor)
+            for _ in range(dist.get_world_size())
+        ]
+        dist.all_gather(gathered, tensor)
+
+    return torch.cat(
+        [
+            gathered[rank][:size]
+            for rank, size in enumerate(sizes)
+            if size > 0
+        ],
+        dim=0,
+    )
 
 
 class _PretrainDDPAdapter(nn.Module):
@@ -148,10 +192,13 @@ def _compute_loss(args, model, criterion, x, sample_rate=None):
     else:
         z1, z2 = model.cl_pretrain(x)
     if is_distributed():
-        z1 = torch.cat(dist_nn.all_gather(z1), dim=0)
-        z2 = torch.cat(dist_nn.all_gather(z2), dim=0)
+        z1 = _all_gather_variable_first_dim(z1, differentiable=True)
+        z2 = _all_gather_variable_first_dim(z2, differentiable=True)
         if sample_rate is not None:
-            sample_rate = torch.cat(dist_nn.all_gather(sample_rate), dim=0)
+            sample_rate = _all_gather_variable_first_dim(
+                sample_rate.view(-1, 1),
+                differentiable=False,
+            ).view(-1)
     return criterion(z1, z2, sample_rate=sample_rate)
 
 

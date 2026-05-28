@@ -600,11 +600,18 @@ raw_len [B] -> sample_rate [B*C]
 分布式训练时，每张卡先计算本地的 `z1/z2`。在计算 loss 前，代码会：
 
 ```text
+pad local z to max local N across ranks
 all_gather(z1)
 all_gather(z2)
+slice back to each rank's true local N
 ```
 
 然后在所有卡拼接后的全局 batch 上计算 `NTXentLoss`。因此 DDP 下的负样本来自所有 GPU 的 batch，而不是单卡局部 batch。
+
+这里不能直接 gather 原始 `z`，因为预训练 DataLoader 会把多通道样本拆成单通道样本。
+如果不同 rank 拿到的原始样本通道数不同，本地通道级 batch 可能分别是 `[N0, P]`、
+`[N1, P]`。NCCL collective 要求同一次 gather 的 tensor shape 一致，所以实现中先按
+第一维 padding 到各 rank 最大 `N`，gather 后再裁掉 padding。
 
 ## 7. 微调输出
 
