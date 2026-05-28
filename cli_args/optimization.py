@@ -17,6 +17,24 @@ def add_optimization_arguments(parser):
     group.add_argument("--weight_decay", type=float, default=1e-5)
     group.add_argument("--num_workers", type=int, default=16)
     group.add_argument(
+        "--parquet_num_workers",
+        type=int,
+        default=0,
+        help=(
+            "DataLoader workers for parquet files. Default 0 is memory-safe; "
+            "increase to 2-4 if parquet input is the bottleneck and RAM is sufficient."
+        ),
+    )
+    group.add_argument(
+        "--parquet_cache_row_groups",
+        type=int,
+        default=2,
+        help=(
+            "Number of parquet row groups cached per dataset worker. Higher values "
+            "can speed shuffled parquet reads but use more RAM."
+        ),
+    )
+    group.add_argument(
         "--lr_scheduler",
         choices=["none", "cosine_warmup"],
         default="cosine_warmup",
@@ -48,4 +66,3 @@ def add_optimization_arguments(parser):
             "not improved for this many epochs. Use 0 to validate every epoch."
         ),
     )
-

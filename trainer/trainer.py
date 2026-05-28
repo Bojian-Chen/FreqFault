@@ -356,13 +356,20 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
         uses_parquet = _uses_parquet(data_paths)
         num_workers = args.num_workers
         persistent_workers = (device.type == "cuda")
-        if uses_parquet and num_workers > 0:
-            print(
-                "Parquet detected on %s split; forcing num_workers=0 to avoid worker OOM from duplicated row-group caches."
-                % split
+        parquet_cache_row_groups = 1
+        if uses_parquet:
+            num_workers = int(getattr(args, "parquet_num_workers", 0))
+            parquet_cache_row_groups = max(
+                1,
+                int(getattr(args, "parquet_cache_row_groups", 2)),
             )
-            num_workers = 0
-            persistent_workers = False
+            persistent_workers = (device.type == "cuda" and num_workers > 0)
+            if is_main_process():
+                print(
+                    "Parquet detected on %s split; using num_workers=%d "
+                    "cache_row_groups=%d per worker."
+                    % (split, num_workers, parquet_cache_row_groups)
+                )
 
         transform = build_transform(
             data_normalize=args.data_normalize,
@@ -436,6 +443,7 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
             target_transform=target_transform,
             collate_fn=collate_fn,
             distributed=getattr(args, "distributed", False),
+            parquet_cache_row_groups=parquet_cache_row_groups,
             return_metadata=(
                 (not require_targets) and
                 getattr(args, "pretrain_method", "") == "contrastive" and

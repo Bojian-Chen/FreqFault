@@ -151,6 +151,20 @@ python main.py \
 
 Only run full training when explicitly needed.
 
+## Parquet DataLoader Notes
+
+This project is expected to use parquet data frequently. Parquet input has two
+dedicated knobs:
+
+- `--parquet_num_workers`: DataLoader workers for parquet splits. Default `0`
+  is memory-safe; use `2` or `4` when parquet reading is the bottleneck and RAM
+  is sufficient.
+- `--parquet_cache_row_groups`: row groups cached per dataset worker. Higher
+  values improve shuffled parquet access but increase per-worker memory.
+
+Do not route these options to h5-only datasets; `build_dataset()` intentionally
+strips parquet-only kwargs before constructing `H5Dataset`.
+
 ## Distributed Runtime Notes
 
 `--devices` controls single-node GPU selection. With multiple device IDs,

@@ -1,4 +1,5 @@
 import os
+from collections import OrderedDict
 
 import h5py
 import numpy as np
@@ -734,7 +735,7 @@ class H5Dataset(Dataset):
 class ParquetDataset(Dataset):
     def __init__(self, parquet_path, transform=None, target_transform=None,
                  as_tensor=True, return_index=False, return_metadata=False,
-                 require_targets=True):
+                 require_targets=True, parquet_cache_row_groups=2):
         metadata = inspect_parquet_file(parquet_path, require_targets=require_targets)
         self.data_path = parquet_path
         self.file_format = "parquet"
@@ -751,11 +752,11 @@ class ParquetDataset(Dataset):
         self.y_shape = metadata["y_shape"][1:] if self.has_targets else ()
         self.x_dtype = metadata["x_dtype"]
         self.y_dtype = metadata["y_dtype"] if self.has_targets else None
+        self.parquet_cache_row_groups = max(1, int(parquet_cache_row_groups))
         self.row_group_lengths = self._get_row_group_lengths()
         self.row_group_cum_lengths = np.cumsum(self.row_group_lengths, dtype=np.int64)
         self.parquet_file = None
-        self.cached_row_group_index = None
-        self.cached_table = None
+        self.row_group_cache = OrderedDict()
 
     def _get_row_group_lengths(self):
         _require_pyarrow()
@@ -778,15 +779,19 @@ class ParquetDataset(Dataset):
 
     def _load_row_group(self, row_group_index):
         self._open_file()
-        if self.cached_row_group_index == row_group_index and self.cached_table is not None:
-            return self.cached_table
+        if row_group_index in self.row_group_cache:
+            table = self.row_group_cache.pop(row_group_index)
+            self.row_group_cache[row_group_index] = table
+            return table
 
         columns = ["samples"]
         if self.has_targets:
             columns.append("labels")
-        self.cached_table = self.parquet_file.read_row_group(row_group_index, columns=columns)
-        self.cached_row_group_index = row_group_index
-        return self.cached_table
+        table = self.parquet_file.read_row_group(row_group_index, columns=columns)
+        self.row_group_cache[row_group_index] = table
+        while len(self.row_group_cache) > self.parquet_cache_row_groups:
+            self.row_group_cache.popitem(last=False)
+        return table
 
     def __len__(self):
         return self.length
@@ -815,21 +820,24 @@ class ParquetDataset(Dataset):
 
     def close(self):
         self.parquet_file = None
-        self.cached_row_group_index = None
-        self.cached_table = None
+        self.row_group_cache = OrderedDict()
 
     def __getstate__(self):
         state = self.__dict__.copy()
         state["parquet_file"] = None
-        state["cached_row_group_index"] = None
-        state["cached_table"] = None
+        state["row_group_cache"] = OrderedDict()
         return state
 
 
 def build_dataset(data_path, **dataset_kwargs):
+    parquet_cache_row_groups = dataset_kwargs.pop("parquet_cache_row_groups", 2)
     if _get_file_format(data_path) == "h5":
         return H5Dataset(data_path, **dataset_kwargs)
-    return ParquetDataset(data_path, **dataset_kwargs)
+    return ParquetDataset(
+        data_path,
+        parquet_cache_row_groups=parquet_cache_row_groups,
+        **dataset_kwargs,
+    )
 
 
 class MultiFileDataset(Dataset):

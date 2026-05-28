@@ -226,6 +226,33 @@ contrastive 预训练时会按通道展开到 `[B*C]`。
 `--freq_max_bins` 表示 `freq_only/timefreq` 保留前 N 个非 DC FFT bins；0Hz/DC
 bin 总是丢弃。
 
+## Parquet 读取优化
+
+如果长期使用 parquet 数据，读取速度主要受 row group 随机访问和 DataLoader worker
+数量影响。当前提供两个 parquet 专用参数：
+
+```text
+--parquet_num_workers
+  parquet 文件使用的 DataLoader worker 数。默认 0 最省内存；如果 CPU/RAM 足够，
+  可以尝试 2 或 4。
+
+--parquet_cache_row_groups
+  每个 dataset worker 缓存的 parquet row group 数。默认 2。训练集 shuffle 时，
+  适当增大可以减少重复读取 row group，但会增加内存占用。
+```
+
+建议先从保守配置开始：
+
+```bash
+python main.py ... --parquet_num_workers 2 --parquet_cache_row_groups 2
+```
+
+如果内存充足、DataLoader 仍是瓶颈，再尝试：
+
+```bash
+python main.py ... --parquet_num_workers 4 --parquet_cache_row_groups 4
+```
+
 ## 预训练方法
 
 ```text
