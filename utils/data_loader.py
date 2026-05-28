@@ -843,7 +843,8 @@ def build_dataset(data_path, **dataset_kwargs):
 class MultiFileDataset(Dataset):
     def __init__(self, data_paths, transform=None, target_transform=None,
                  as_tensor=True, return_index=False, check_same_shape=True,
-                 return_metadata=False, require_targets=True):
+                 return_metadata=False, require_targets=True,
+                 parquet_cache_row_groups=2):
         if len(data_paths) == 0:
             raise ValueError("data_paths is empty")
 
@@ -863,6 +864,7 @@ class MultiFileDataset(Dataset):
                 return_index=False,
                 return_metadata=return_metadata,
                 require_targets=require_targets,
+                parquet_cache_row_groups=parquet_cache_row_groups,
             )
             self.datasets.append(dataset)
             self.length += len(dataset)
