@@ -50,7 +50,7 @@ def build_parser():
         type=str,
         # default="/data1/Unifault_release_v2/Unifault_release_v2/Unifault_release/dataset",
         # default='data/Pretraining/',
-        default="/home/xyc3090/data1/PHMFD-data-prepocessing/Process_data/Pretrain",
+        default="/home/xyc3090/data1/PHMFD-data-prepocessing/Process_data/",
         help="Directory containing pretraining dataset folders or direct split files.",
     )
     parser.add_argument(
@@ -58,7 +58,7 @@ def build_parser():
         type=str,
         # default="data/Finetuning",
         # default="/data1/Unifault_release_v2/Unifault_release_v2/Unifault_release/dataset",
-        default="/home/xyc3090/data1/PHMFD-data-prepocessing/Process_data/Finetune",
+        default="/home/xyc3090/data1/PHMFD-data-prepocessing/Process_data/",
         help="Directory containing fine-tuning dataset folders or direct split files.",
     )
     parser.add_argument(
@@ -68,13 +68,18 @@ def build_parser():
             "CWRU",
             "FEMTO",
             "XJTUSY",
-            "IMS_FD",
             "KAIST1",
             "KAIST2",
             "KAIST3",
             "MFPT",
             "HITSM_SpectraQuest",
             "HITSM_self_built",
+            "MCC5-THU-Motor",
+            "MCC5-THU-Gearbox",
+            "TORINO",
+            "UO",
+            "IMS_FD",
+            "WT",
         ],
         help="Dataset folders under pretrain_data_dir. Empty means auto-detect all.",
     )

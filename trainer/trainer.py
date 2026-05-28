@@ -380,6 +380,10 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
             stft_band_edges_hz=args.stft_band_edges_hz,
             fft_device=args.fft_device,
         )
+        flatten_pretrain_channels = (
+            (not require_targets) and
+            args.model_arch in ["time_only", "freq_only", "timefreq"]
+        )
         if args.input_domain == "fft_mag":
             if args.fft_device == "gpu":
                 collate_fn = functools.partial(
@@ -387,14 +391,19 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
                     max_freq_bins=args.freq_max_bins,
                     data_normalize=args.data_normalize,
                     dataset_stats=dataset_stats,
+                    flatten_channels=flatten_pretrain_channels,
                 )
             else:
                 collate_fn = functools.partial(
                     pad_frequency_collate,
                     max_freq_bins=args.freq_max_bins,
+                    flatten_channels=flatten_pretrain_channels,
                 )
         elif args.input_domain == "time_masked":
-            collate_fn = pad_time_collate
+            collate_fn = functools.partial(
+                pad_time_collate,
+                flatten_channels=flatten_pretrain_channels,
+            )
         elif args.input_domain == "timefreq":
             if args.fft_device == "gpu":
                 collate_fn = functools.partial(
@@ -402,11 +411,13 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
                     max_freq_bins=args.freq_max_bins,
                     data_normalize=args.data_normalize,
                     dataset_stats=dataset_stats,
+                    flatten_channels=flatten_pretrain_channels,
                 )
             else:
                 collate_fn = functools.partial(
                     pad_timefreq_collate,
                     max_freq_bins=args.freq_max_bins,
+                    flatten_channels=flatten_pretrain_channels,
                 )
         elif args.input_domain == "stft":
             collate_fn = pad_stft_collate

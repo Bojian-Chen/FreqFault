@@ -48,7 +48,15 @@ True  = 原始有效数据
 False = padding
 ```
 
-多通道样本在模型内部会先展开成单通道样本：
+预训练 DataLoader 会在 collate 阶段先把多通道样本拆成单通道样本，因此同一个 batch
+可以混合不同通道数的样本：
+
+```text
+[B, C_i, ...]
+-> [sum(C_i), 1, ...]
+```
+
+模型内部仍保留通道展开逻辑，作为绕过标准 DataLoader 时的兜底：
 
 ```text
 [B, C, ...]
@@ -58,8 +66,8 @@ False = padding
 ```
 
 在 `contrastive` 预训练的 `cl_pretrain()` 路径中，`time_only/freq_only/timefreq`
-会直接用展开后的 `[B*C, D]` 特征进入 projector 和 loss，每个通道视为一个独立样本，
-不做通道 mean pooling。
+会直接用通道级特征进入 projector 和 loss，每个通道视为一个独立样本，不做通道
+mean pooling。
 
 在微调/分类的 `forward()` 路径中，才会把通道级特征还原成样本级特征：
 

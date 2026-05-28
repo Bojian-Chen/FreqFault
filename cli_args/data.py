@@ -9,7 +9,7 @@ def add_data_arguments(parser):
             "train_zscore",
             "train_minmax",
         ],
-        default="none",
+        default="sample_zscore",
         help=(
             "Normalization mode: none, per-sample z-score, per-sample min-max, "
             "train-set z-score, or train-set min-max."

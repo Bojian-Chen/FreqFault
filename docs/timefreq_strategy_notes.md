@@ -26,9 +26,10 @@
 | `freq_only` | 验证频域 tokenizer 的能力 | `freq_x/freq_mask` 或 `time_x/time_mask` | 同一样本的两个频域 view | `freq_feature [B, D]` |
 | `timefreq` | 验证时频互补和跨模态对齐 | 时域 + 频域 | 同一样本 `time_feature` 与 `freq_feature` | `[time_feature, freq_feature] [B, 2D]` |
 
-三条路径共享一个重要约定：多通道样本先展开成单通道样本进入同一个 encoder。
-在 contrastive 预训练中，每个通道直接作为独立样本参与 loss，不做通道 mean pooling；
-在微调/分类中，才把同一样本的多个通道特征做 mean pooling，得到样本级特征。
+三条路径共享一个重要约定：预训练 DataLoader 会先把多通道样本拆成单通道样本，
+因此一个 batch 可以混合不同通道数的样本。在 contrastive 预训练中，每个通道直接作为
+独立样本参与 loss，不做通道 mean pooling；在微调/分类中，才把同一样本的多个通道
+特征做 mean pooling，得到样本级特征。
 这样设计的好处是单通道预训练 checkpoint 可以迁移到多通道微调任务，同时预训练阶段
 不把不同通道提前混合。
 

@@ -24,8 +24,9 @@ TF-ProFM  -> ResampleLength(tf_profm_input_len=2048)
 
 - 预训练数据默认已经在预处理阶段把通道拆成独立单通道样本。
 - 如果 `time_only/freq_only/timefreq` 的 contrastive 预训练输入仍是多通道，
-  会把 `[B, C, ...]` 展开成 `[B*C, 1, ...]`，每个通道作为独立样本参与
-  contrastive loss，不做通道 mean 融合。
+  预训练 DataLoader 会在 collate 阶段把 `[B, C, ...]` 展开成
+  `[sum(C_i), 1, ...]`，每个通道作为独立样本参与 contrastive loss，
+  不做通道 mean 融合。
 - 微调遇到多通道样本时，`time_only/freq_only/timefreq/stft_vit` 会把
   `[B, C, ...]` 展开成 `[B*C, 1, ...]`，每个通道独立进入同一个单通道
   encoder，然后把同一样本的 `C` 个通道特征做 mean 融合。

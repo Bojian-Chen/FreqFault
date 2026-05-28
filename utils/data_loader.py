@@ -55,6 +55,16 @@ def _batch_raw_lengths(batch, fallback_lengths):
     return torch.stack(lengths, dim=0)
 
 
+def _raw_len_for_item(item, fallback):
+    metadata = _item_metadata(item)
+    raw_len = metadata.get("raw_len")
+    if raw_len is None:
+        return int(fallback)
+    if torch.is_tensor(raw_len):
+        return int(raw_len.item())
+    return int(raw_len)
+
+
 class ComposeTransforms:
     def __init__(self, transforms):
         self.transforms = list(transforms)
@@ -917,15 +927,32 @@ def dataset_entries(dataset):
     }]
 
 
-def pad_time_collate(batch):
+def pad_time_collate(batch, flatten_channels=False):
     xs = [item[0] for item in batch]
     ys = [item[1] for item in batch]
     max_len = max(int(x.shape[-1]) for x in xs)
     padded_xs = []
     time_masks = []
+    output_ys = []
+    raw_lengths = []
 
-    for x in xs:
+    for item, x, y in zip(batch, xs, ys):
         valid_len = int(x.shape[-1])
+        raw_len = _raw_len_for_item(item, valid_len)
+        if flatten_channels:
+            for channel_id in range(int(x.shape[0])):
+                channel_x = x[channel_id:channel_id + 1]
+                if valid_len < max_len:
+                    channel_x = F.pad(channel_x, (0, max_len - valid_len))
+                padded_xs.append(channel_x)
+
+                mask = torch.zeros(max_len, dtype=torch.bool)
+                mask[:valid_len] = True
+                time_masks.append(mask)
+                output_ys.append(y)
+                raw_lengths.append(torch.tensor(raw_len, dtype=torch.long))
+            continue
+
         if valid_len < max_len:
             x = F.pad(x, (0, max_len - valid_len))
         padded_xs.append(x)
@@ -933,22 +960,24 @@ def pad_time_collate(batch):
         mask = torch.zeros(max_len, dtype=torch.bool)
         mask[:valid_len] = True
         time_masks.append(mask)
+        output_ys.append(y)
+        raw_lengths.append(torch.tensor(raw_len, dtype=torch.long))
 
-    y0 = ys[0]
+    y0 = output_ys[0]
     if torch.is_tensor(y0):
-        y = torch.stack(ys, dim=0)
+        y = torch.stack(output_ys, dim=0)
     else:
-        y = torch.as_tensor(ys)
+        y = torch.as_tensor(output_ys)
 
     return {
         "time_x": torch.stack(padded_xs, dim=0),
         "time_mask": torch.stack(time_masks, dim=0),
-        "raw_len": _batch_raw_lengths(batch, [int(x.shape[-1]) for x in xs]),
+        "raw_len": torch.stack(raw_lengths, dim=0),
         "y": y,
     }
 
 
-def pad_frequency_collate(batch, max_freq_bins=600):
+def pad_frequency_collate(batch, max_freq_bins=600, flatten_channels=False):
     xs = [item[0] for item in batch]
     ys = [item[1] for item in batch]
     max_freq_bins = int(max_freq_bins)
@@ -959,13 +988,31 @@ def pad_frequency_collate(batch, max_freq_bins=600):
     padded_xs = []
     freq_masks = []
 
-    for x in xs:
+    output_ys = []
+    raw_lengths = []
+
+    for item, x, y in zip(batch, xs, ys):
+        raw_len = _raw_len_for_item(item, int(x.shape[-1]))
         valid_len = int(x.shape[-1])
         if valid_len > 0:
             x = x[..., 1:]
             valid_len -= 1
         valid_len = min(valid_len, freq_output_len)
         x = x[..., :valid_len]
+        if flatten_channels:
+            for channel_id in range(int(x.shape[0])):
+                channel_x = x[channel_id:channel_id + 1]
+                if valid_len < freq_output_len:
+                    channel_x = F.pad(channel_x, (0, freq_output_len - valid_len))
+                padded_xs.append(channel_x)
+
+                mask = torch.zeros(freq_output_len, dtype=torch.bool)
+                mask[:valid_len] = True
+                freq_masks.append(mask)
+                output_ys.append(y)
+                raw_lengths.append(torch.tensor(raw_len, dtype=torch.long))
+            continue
+
         if valid_len < freq_output_len:
             x = F.pad(x, (0, freq_output_len - valid_len))
         padded_xs.append(x)
@@ -973,22 +1020,24 @@ def pad_frequency_collate(batch, max_freq_bins=600):
         mask = torch.zeros(freq_output_len, dtype=torch.bool)
         mask[:valid_len] = True
         freq_masks.append(mask)
+        output_ys.append(y)
+        raw_lengths.append(torch.tensor(raw_len, dtype=torch.long))
 
-    y0 = ys[0]
+    y0 = output_ys[0]
     if torch.is_tensor(y0):
-        y = torch.stack(ys, dim=0)
+        y = torch.stack(output_ys, dim=0)
     else:
-        y = torch.as_tensor(ys)
+        y = torch.as_tensor(output_ys)
 
     return {
         "freq_x": torch.stack(padded_xs, dim=0),
         "freq_mask": torch.stack(freq_masks, dim=0),
-        "raw_len": _batch_raw_lengths(batch, [int(x.shape[-1]) for x in xs]),
+        "raw_len": torch.stack(raw_lengths, dim=0),
         "y": y,
     }
 
 
-def pad_timefreq_collate(batch, max_freq_bins=600):
+def pad_timefreq_collate(batch, max_freq_bins=600, flatten_channels=False):
     xs = [item[0] for item in batch]
     ys = [item[1] for item in batch]
 
@@ -1002,12 +1051,58 @@ def pad_timefreq_collate(batch, max_freq_bins=600):
     padded_freq_xs = []
     time_masks = []
     freq_masks = []
+    output_ys = []
+    raw_lengths = []
 
-    for x in xs:
+    for item, x, y in zip(batch, xs, ys):
         time_x = x["time_x"]
         freq_x = x["freq_x"]
 
         valid_time_len = int(time_x.shape[-1])
+        raw_len = _raw_len_for_item(item, valid_time_len)
+
+        valid_freq_len = int(freq_x.shape[-1])
+        if valid_freq_len > 0:
+            freq_x = freq_x[..., 1:]
+            valid_freq_len -= 1
+        valid_freq_len = min(valid_freq_len, freq_output_len)
+        freq_x = freq_x[..., :valid_freq_len]
+
+        if flatten_channels:
+            num_channels = int(time_x.shape[0])
+            if int(freq_x.shape[0]) != num_channels:
+                raise ValueError(
+                    "time_x/freq_x channel mismatch: %d vs %d"
+                    % (num_channels, int(freq_x.shape[0]))
+                )
+            for channel_id in range(num_channels):
+                channel_time_x = time_x[channel_id:channel_id + 1]
+                if valid_time_len < max_time_len:
+                    channel_time_x = F.pad(
+                        channel_time_x,
+                        (0, max_time_len - valid_time_len),
+                    )
+                padded_time_xs.append(channel_time_x)
+
+                time_mask = torch.zeros(max_time_len, dtype=torch.bool)
+                time_mask[:valid_time_len] = True
+                time_masks.append(time_mask)
+
+                channel_freq_x = freq_x[channel_id:channel_id + 1]
+                if valid_freq_len < freq_output_len:
+                    channel_freq_x = F.pad(
+                        channel_freq_x,
+                        (0, freq_output_len - valid_freq_len),
+                    )
+                padded_freq_xs.append(channel_freq_x)
+
+                freq_mask = torch.zeros(freq_output_len, dtype=torch.bool)
+                freq_mask[:valid_freq_len] = True
+                freq_masks.append(freq_mask)
+                output_ys.append(y)
+                raw_lengths.append(torch.tensor(raw_len, dtype=torch.long))
+            continue
+
         if valid_time_len < max_time_len:
             time_x = F.pad(time_x, (0, max_time_len - valid_time_len))
         padded_time_xs.append(time_x)
@@ -1016,12 +1111,6 @@ def pad_timefreq_collate(batch, max_freq_bins=600):
         time_mask[:valid_time_len] = True
         time_masks.append(time_mask)
 
-        valid_freq_len = int(freq_x.shape[-1])
-        if valid_freq_len > 0:
-            freq_x = freq_x[..., 1:]
-            valid_freq_len -= 1
-        valid_freq_len = min(valid_freq_len, freq_output_len)
-        freq_x = freq_x[..., :valid_freq_len]
         if valid_freq_len < freq_output_len:
             freq_x = F.pad(freq_x, (0, freq_output_len - valid_freq_len))
         padded_freq_xs.append(freq_x)
@@ -1029,29 +1118,28 @@ def pad_timefreq_collate(batch, max_freq_bins=600):
         freq_mask = torch.zeros(freq_output_len, dtype=torch.bool)
         freq_mask[:valid_freq_len] = True
         freq_masks.append(freq_mask)
+        output_ys.append(y)
+        raw_lengths.append(torch.tensor(raw_len, dtype=torch.long))
 
-    y0 = ys[0]
+    y0 = output_ys[0]
     if torch.is_tensor(y0):
-        y = torch.stack(ys, dim=0)
+        y = torch.stack(output_ys, dim=0)
     else:
-        y = torch.as_tensor(ys)
+        y = torch.as_tensor(output_ys)
 
     return {
         "time_x": torch.stack(padded_time_xs, dim=0),
         "time_mask": torch.stack(time_masks, dim=0),
         "freq_x": torch.stack(padded_freq_xs, dim=0),
         "freq_mask": torch.stack(freq_masks, dim=0),
-        "raw_len": _batch_raw_lengths(
-            batch,
-            [int(x["time_x"].shape[-1]) for x in xs],
-        ),
+        "raw_len": torch.stack(raw_lengths, dim=0),
         "y": y,
     }
 
 
 def pad_gpu_frequency_collate(batch, max_freq_bins=600, data_normalize="none",
-                              dataset_stats=None):
-    collated = pad_time_collate(batch)
+                              dataset_stats=None, flatten_channels=False):
+    collated = pad_time_collate(batch, flatten_channels=flatten_channels)
     collated["fft_max_freq_bins"] = int(max_freq_bins)
     collated["fft_normalize"] = data_normalize
     collated["fft_stats"] = dataset_stats
@@ -1059,7 +1147,7 @@ def pad_gpu_frequency_collate(batch, max_freq_bins=600, data_normalize="none",
 
 
 def pad_gpu_timefreq_collate(batch, max_freq_bins=600, data_normalize="none",
-                             dataset_stats=None):
+                             dataset_stats=None, flatten_channels=False):
     xs = [item[0] for item in batch]
     ys = [item[1] for item in batch]
 
@@ -1069,12 +1157,52 @@ def pad_gpu_timefreq_collate(batch, max_freq_bins=600, data_normalize="none",
     padded_source_xs = []
     time_masks = []
     source_masks = []
+    output_ys = []
+    raw_lengths = []
 
-    for x in xs:
+    for item, x, y in zip(batch, xs, ys):
         time_x = x["time_x"]
         source_x = x["fft_source_x"]
 
         valid_time_len = int(time_x.shape[-1])
+        raw_len = _raw_len_for_item(item, valid_time_len)
+
+        valid_source_len = int(source_x.shape[-1])
+        if flatten_channels:
+            num_channels = int(time_x.shape[0])
+            if int(source_x.shape[0]) != num_channels:
+                raise ValueError(
+                    "time_x/fft_source_x channel mismatch: %d vs %d"
+                    % (num_channels, int(source_x.shape[0]))
+                )
+            for channel_id in range(num_channels):
+                channel_time_x = time_x[channel_id:channel_id + 1]
+                if valid_time_len < max_time_len:
+                    channel_time_x = F.pad(
+                        channel_time_x,
+                        (0, max_time_len - valid_time_len),
+                    )
+                padded_time_xs.append(channel_time_x)
+
+                time_mask = torch.zeros(max_time_len, dtype=torch.bool)
+                time_mask[:valid_time_len] = True
+                time_masks.append(time_mask)
+
+                channel_source_x = source_x[channel_id:channel_id + 1]
+                if valid_source_len < max_source_len:
+                    channel_source_x = F.pad(
+                        channel_source_x,
+                        (0, max_source_len - valid_source_len),
+                    )
+                padded_source_xs.append(channel_source_x)
+
+                source_mask = torch.zeros(max_source_len, dtype=torch.bool)
+                source_mask[:valid_source_len] = True
+                source_masks.append(source_mask)
+                output_ys.append(y)
+                raw_lengths.append(torch.tensor(raw_len, dtype=torch.long))
+            continue
+
         if valid_time_len < max_time_len:
             time_x = F.pad(time_x, (0, max_time_len - valid_time_len))
         padded_time_xs.append(time_x)
@@ -1083,7 +1211,6 @@ def pad_gpu_timefreq_collate(batch, max_freq_bins=600, data_normalize="none",
         time_mask[:valid_time_len] = True
         time_masks.append(time_mask)
 
-        valid_source_len = int(source_x.shape[-1])
         if valid_source_len < max_source_len:
             source_x = F.pad(source_x, (0, max_source_len - valid_source_len))
         padded_source_xs.append(source_x)
@@ -1091,12 +1218,14 @@ def pad_gpu_timefreq_collate(batch, max_freq_bins=600, data_normalize="none",
         source_mask = torch.zeros(max_source_len, dtype=torch.bool)
         source_mask[:valid_source_len] = True
         source_masks.append(source_mask)
+        output_ys.append(y)
+        raw_lengths.append(torch.tensor(raw_len, dtype=torch.long))
 
-    y0 = ys[0]
+    y0 = output_ys[0]
     if torch.is_tensor(y0):
-        y = torch.stack(ys, dim=0)
+        y = torch.stack(output_ys, dim=0)
     else:
-        y = torch.as_tensor(ys)
+        y = torch.as_tensor(output_ys)
 
     freq_stats = dataset_stats.get("freq") if isinstance(dataset_stats, dict) else None
     return {
@@ -1107,10 +1236,7 @@ def pad_gpu_timefreq_collate(batch, max_freq_bins=600, data_normalize="none",
         "fft_max_freq_bins": int(max_freq_bins),
         "fft_normalize": data_normalize,
         "fft_stats": freq_stats,
-        "raw_len": _batch_raw_lengths(
-            batch,
-            [int(x["fft_source_x"].shape[-1]) for x in xs],
-        ),
+        "raw_len": torch.stack(raw_lengths, dim=0),
         "y": y,
     }
 
