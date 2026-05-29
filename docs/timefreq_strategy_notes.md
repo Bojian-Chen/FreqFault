@@ -56,20 +56,24 @@ dt = window_seconds / valid_len
 
 每个 patch 内部的处理策略：
 
-1. 原始点值经过 `Linear(1 -> D)` 投影。
-2. 加入 patch 内相对时间 sin/cos 编码。
-3. 用 `time_patch_aggregation` 聚合成一个 patch token。
+1. 在原始点序列前拼接一个 patch 内 `emb_token`。
+2. 只用原始数值序列生成 Q/K/V；时间不拼到数值里，也不做加性位置编码。
+3. 用 patch 内真实 local time 对 Q/K 施加 IrregularRoPE。
+4. 在 `[emb_token, valid points]` 上做 masked full self-attention。
+5. 取第 0 个位置，也就是 `emb_token` 的输出作为 patch token。
 
-当前默认聚合方式是 `attention`：
+时域 patch 内操作可以概括为：
 
 ```text
-learnable query attends to valid points inside each patch
+[emb_token, raw points]
+-> Q/K/V from raw scalar values
+-> IrregularRoPE(Q, K, local time)
+-> masked self-attention
+-> emb_token output
 ```
 
-另一个可选方式是 `rbf`，用可学习连续核按相对时间对 patch 内点做加权聚合。
-
 得到 `T` 个时域 token 后，再加 patch 序列位置编码，进入时域 Transformer，
-最后对有效 token 做 masked mean pooling 得到：
+最后对固定数量的 `T` 个 token 做 mean pooling 得到：
 
 ```text
 time_feature [B, D]
@@ -320,7 +324,6 @@ classifier(feature)
 可选的参数消融：
 
 - `time_patch_seconds`：控制物理时间 token 粒度。
-- `time_patch_aggregation`：`attention` vs `rbf`。
 - `freq_tokenizer`：`global_fft` vs `patch_fft` vs `fft_patch_conv`。
 - `patch_fft_window`：`rect` vs `hann`。
 - `patch_fft_log_magnitude`：兼容旧配置；当前 FFT magnitude 固定做 `/ length + log1p`。

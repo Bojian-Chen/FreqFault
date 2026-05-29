@@ -15,7 +15,7 @@ def add_optimization_arguments(parser):
     group.add_argument("--finetune_epochs", type=int, default=200)
     group.add_argument("--lr", type=float, default=1e-3)
     group.add_argument("--weight_decay", type=float, default=1e-5)
-    group.add_argument("--num_workers", type=int, default=16)
+    group.add_argument("--num_workers", type=int, default=4)
     group.add_argument(
         "--parquet_num_workers",
         type=int,

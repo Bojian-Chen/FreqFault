@@ -201,11 +201,11 @@ dt = window_seconds / valid_len
 ```text
 patch samples [segment_len, C]
 -> reshape channel samples to [B*C, 1, segment_len]
--> Linear(1 -> D)
--> patch 内真实相对时间 sin/cos 编码
--> patch 内聚合:
-   --time_patch_aggregation rbf       : learnable RBF continuous kernel aggregation
-   --time_patch_aggregation attention : masked learnable-query attention
+-> prepend patch emb_token
+-> Q/K/V from raw scalar values
+-> IrregularRoPE on Q/K using patch-local physical time
+-> masked full self-attention over [emb_token, valid points]
+-> take emb_token output
 -> per-channel patch token [D]
 ```
 
@@ -214,7 +214,7 @@ patch token 再加序列位置编码，进入时域 Transformer：
 ```text
 time_tokens [B, T, D]
 -> time_encoder
--> masked mean
+-> mean over fixed T
 -> channel mean
 -> time_feature [B, D]
 ```
@@ -336,7 +336,7 @@ unifault:
 
 time_only:
   time_x/time_mask -> ContinuousTimeTokenizer -> time patch tokens
-  -> random mask valid time tokens
+  -> random mask fixed time tokens
   -> time_encoder visible tokens
   -> MAE decoder reconstruct masked aggregated time tokens
 
@@ -555,7 +555,6 @@ UniFault only:
 
 time_only/timefreq:
   --time_patch_seconds
-  --time_patch_aggregation
   --time_transformer_layers
 
 freq_only/timefreq:
@@ -609,7 +608,6 @@ TPFFT：
 
 ```text
 --time_patch_seconds 0.005
---time_patch_aggregation rbf
 --freq_max_bins 600
 --freq_patch_size 16
 --freq_bin_dropout 0.05

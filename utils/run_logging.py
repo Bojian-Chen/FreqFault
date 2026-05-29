@@ -39,10 +39,6 @@ def run_core_lines(args):
     ]
     if args.model_arch in ["time_only", "timefreq"]:
         lines.append("time_patch_seconds: %.8g" % args.time_patch_seconds)
-        lines.append(
-            "time_patch_aggregation: %s"
-            % getattr(args, "time_patch_aggregation", "rbf")
-        )
         lines.append("time_transformer_layers: %d" % args.time_transformer_layers)
     if args.model_arch in ["freq_only", "timefreq"]:
         lines.append("freq_max_bins: %d" % args.freq_max_bins)

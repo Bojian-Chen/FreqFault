@@ -44,6 +44,8 @@ def _make_transformer_encoder(embed_dim, heads, depth, dropout):
 
 
 def _masked_mean(tokens, token_mask):
+    if token_mask is None:
+        return tokens.mean(dim=1)
     weights = token_mask.to(dtype=tokens.dtype).unsqueeze(-1)
     return (tokens * weights).sum(dim=1) / weights.sum(dim=1).clamp_min(1.0)
 
@@ -186,6 +188,8 @@ def _augment_spectrum(x, freq_mask=None, scale_std=0.1, bin_dropout=0.05):
 
 class TimeFrequencyFeatureMixin:
     def _encode_transformer(self, encoder, tokens, token_mask):
+        if token_mask is None:
+            return encoder(tokens)
         key_padding_mask = ~token_mask
         empty_rows = token_mask.sum(dim=1) == 0
         if empty_rows.any():

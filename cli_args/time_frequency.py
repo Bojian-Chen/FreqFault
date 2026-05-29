@@ -24,20 +24,10 @@ def add_time_frequency_arguments(parser):
     group.add_argument(
         "--time_patch_seconds",
         type=float,
-        default=0.00625,
+        default=0.025,
         help=(
             "time_only/timefreq: physical duration of each time-domain token "
             "before patch-internal aggregation."
-        ),
-    )
-    group.add_argument(
-        "--time_patch_aggregation",
-        choices=["rbf", "attention"],
-        default="attention",
-        help=(
-            "time_only/timefreq: aggregation method inside each physical time "
-            "patch. rbf keeps continuous kernel aggregation; attention uses a "
-            "masked learnable-query attention over points in the patch."
         ),
     )
     group.add_argument(

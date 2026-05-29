@@ -109,7 +109,7 @@ x [C, L_i]
 -> time_mask [B, max_L]
 ```
 
-`time_mask[b, :L_i] = True`，padding 位置为 `False`。后续时域 tokenizer 会用它计算有效长度，只在有效区间内划分 patch；patch 内 attention 会用局部有效点 mask 避免 padding 点参与聚合。完成 patch 化后，Transformer 使用 tokenizer 生成的 token mask。
+`time_mask[b, :L_i] = True`，padding 位置为 `False`。后续时域 tokenizer 会用它计算有效长度，只在有效区间内划分固定数量的物理时间 patch；patch 内 attention 会用局部有效点 mask 避免 padding 点参与聚合。完成 patch 化后，时域 Transformer 不再使用 patch 级 token mask。
 
 ### 2.2 freq_only + global_fft
 
@@ -212,7 +212,7 @@ frequency branch:
 ```text
 ContinuousTimeTokenizer
 -> time_encoder
--> masked mean pooling
+-> mean pooling
 -> time_feature [B, D]
 ```
 
@@ -249,7 +249,7 @@ patch i:
 
 因此同一个 batch 内即使样本原始采样点数不同，只要 `window_seconds` 一致，都会被映射成相同数量的物理时间 patch token。
 
-### 3.2 patch 内点投影与相对时间编码
+### 3.2 patch 内 LiPM-style 点聚合
 
 每个 patch 内部先整理为点序列：
 
@@ -259,52 +259,52 @@ patch samples [C, segment_len]
 -> segment_tensor [segment_len, C]
 ```
 
-在当前 backbone 中，模型会先把多通道展开为单通道，因此实际投影通常是：
+在当前 `time_only/timefreq` backbone 中，模型会先把多通道展开为单通道，因此
+`ContinuousTimeTokenizer` 通常处理的是：
 
 ```text
-Linear(1 -> D)
+segment_tensor [segment_len, 1]
 ```
 
-概念上也可以理解为：
+patch 内 tokenizer 不再使用“数值投影 + 加性 sin/cos 时间编码 + query cross-attention”。
+当前实现更接近 LiPM 的 intra-patch operation：
 
 ```text
-Linear(C -> D)
+[emb_token, raw points]
+-> Q/K/V projection from raw scalar values
+-> IrregularRoPE(Q, K, patch-local time)
+-> masked full self-attention
+-> emb_token output as patch token
 ```
 
-每个 patch 内的采样点还会加相对时间 sin/cos 编码：
+其中 `emb_token` 是 patch 内的聚合 token。`time_values` 仍来自真实物理时间：
 
 ```text
-rel_time = [0, dt, 2*dt, ...]
-point_features = Linear(point_value) + sincos(rel_time)
+time_values = [0, dt, 2*dt, ...]
 ```
 
-这里的 `rel_time` 是 patch 内相对时间，不是全局 patch 序号。它帮助 patch 聚合层知道 patch 内每个采样点的连续时间位置。
+这个时间只通过 IrregularRoPE 作用到 Q/K，不拼接到 raw value，也不作用到 V。
+padding 位置的时间值可以为 0，但由 `segment_valid` 屏蔽。
 
 ### 3.3 patch 内聚合
 
-`--time_patch_aggregation` 支持两种 patch 内聚合方式。
-
-`attention` 是默认路径。它使用一个可学习 query，对 patch 内所有有效点做 masked attention：
+时域 patch 内使用 full self-attention，而不是 cross-attention pooling：
 
 ```text
-query [1, D]
-keys/values = point_features [segment_len, D]
-key_padding_mask = ~segment_valid
--> token [D]
+x_all     [num_segments, max_segment_len + 1, C]
+t_all     [num_segments, max_segment_len + 1]
+valid_all [num_segments, max_segment_len + 1]
+
+Q = q_proj(x_all)
+K = k_proj(x_all)
+V = v_proj(x_all)
+Q, K = IrregularRoPE(Q, t_all), IrregularRoPE(K, t_all)
+self_attention(Q, K, V, valid_all)
+patch_token = output[:, 0]
 ```
 
-无效 padding 点不会参与 attention。输出 token 经过 `LayerNorm`。
-
-`rbf` 使用可学习连续核聚合。每个 embedding 维度都有自己的中心和尺度：
-
-```text
-center [D]
-sigma  [D]
-weight(t, d) = softmax_t(-0.5 * ((t - center[d]) / sigma[d])^2)
-token[d] = sum_t point_features[t, d] * weight(t, d)
-```
-
-无效点会在 softmax 前被 mask 掉，聚合后每个 patch 得到一个 token。
+`valid_all[:, 0]` 对应 `emb_token`，永远为 `True`；真实点继续使用
+`segment_valid`。padding key 会在 softmax 前屏蔽，padding query 的输出也会被清零。
 
 ### 3.4 patch 序列位置编码与 Transformer
 
@@ -332,7 +332,7 @@ time_tokens = time_tokens + sincos(position)
 time_tokens [B*C, T, D]
 -> TransformerEncoder
 -> encoded [B*C, T, D]
--> masked mean over T
+-> mean over fixed T
 -> channel mean
 -> time_feature [B, D]
 ```
@@ -700,9 +700,6 @@ concat feature [B, 2D]
 --time_patch_seconds
   控制时域 token 数 T。
   T = ceil(window_seconds / time_patch_seconds)。
-
---time_patch_aggregation {attention,rbf}
-  控制 patch 内多个采样点如何聚合成一个 token。
 
 --freq_max_bins
   控制保留的非 DC FFT bin 数 F。

@@ -346,12 +346,26 @@ class MaskedAutoencoderTimeOnly(nn.Module):
         with torch.no_grad():
             target, token_mask = self.time_tokenizer(time_x, time_mask=time_mask)
         self.time_tokenizer.train(was_training)
+        if token_mask is None:
+            token_mask = torch.ones(
+                target.size(0),
+                target.size(1),
+                device=target.device,
+                dtype=torch.bool,
+            )
         return target.detach(), token_mask
 
     def forward(self, batch):
         time_x, time_mask = self._unpack(batch)
         time_x, time_mask, _, _ = _flatten_channel_samples(time_x, time_mask)
         source_tokens, token_mask = self.time_tokenizer(time_x, time_mask=time_mask)
+        if token_mask is None:
+            token_mask = torch.ones(
+                source_tokens.size(0),
+                source_tokens.size(1),
+                device=source_tokens.device,
+                dtype=torch.bool,
+            )
         target_tokens, _ = self._target_tokens(time_x, time_mask)
 
         keep_indices, keep_mask, mask = _random_mask_valid(token_mask, self.mask_ratio)
