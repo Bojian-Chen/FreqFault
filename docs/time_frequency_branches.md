@@ -4,7 +4,11 @@
 
 主要实现位置：
 
-- `model/time_frequency.py`：时域 tokenizer、频域 tokenizer、单分支和双分支 backbone。
+- `model/time_only.py`：`time_only` backbone 和 `time_fft_recon` 预训练头。
+- `model/freq_only.py`：`freq_only` backbone。
+- `model/timefreq.py`：`timefreq` 双分支 backbone。
+- `model/time_frequency_tokenizers.py`：时域 tokenizer 和频域 tokenizer。
+- `model/time_frequency_common.py`：三类 backbone 共享的编码、池化和增强 helper。
 - `utils/data_loader.py`：时域/频域/时频输入的 transform、collate、mask 和 GPU FFT。
 - `utils/losses.py`：`NTXentLoss` 对比学习损失。
 - `trainer/pretraining_trainer.py`：预训练时如何调用 `cl_pretrain()` 并计算 loss。
@@ -82,12 +86,16 @@ feature [B*C, D]
 
 ## 2. 数据入口与 mask
 
-`configure_model_arch()` 会按 `--model_arch` 自动设置内部输入域：
+`configure_model_arch()` 会按 `--model_arch` 和 `--freq_tokenizer` 自动设置内部输入域：
 
 ```text
 time_only -> input_domain = time_masked
-freq_only -> input_domain = fft_mag
-timefreq  -> input_domain = timefreq
+
+freq_only + global_fft                 -> input_domain = fft_mag
+freq_only + patch_fft / fft_patch_conv -> input_domain = time_masked
+
+timefreq + global_fft                  -> input_domain = timefreq
+timefreq + patch_fft / fft_patch_conv  -> input_domain = time_masked
 ```
 
 ### 2.1 time_only
@@ -103,14 +111,14 @@ x [C, L_i]
 
 `time_mask[b, :L_i] = True`，padding 位置为 `False`。后续时域 tokenizer 会用它计算有效长度，只在有效区间内划分 patch；patch 内 attention 会用局部有效点 mask 避免 padding 点参与聚合。完成 patch 化后，Transformer 使用 tokenizer 生成的 token mask。
 
-### 2.2 freq_only
+### 2.2 freq_only + global_fft
 
 `freq_only` 的频谱来自：
 
 ```text
 x [C, L]
--> torch.fft.rfft(x).abs()
--> magnitude spectrum [C, F_raw]
+-> log1p(torch.fft.rfft(x).abs() / L)
+-> log-scaled magnitude spectrum [C, F_raw]
 ```
 
 collate 阶段会删除第 0 个 bin，即 0Hz/DC 分量：
@@ -136,14 +144,40 @@ freq_x    [B, C, F]
 freq_mask [B, F]
 ```
 
-### 2.3 timefreq
+### 2.3 freq_only + patch_fft / fft_patch_conv
+
+模型内 FFT tokenizer 不在 DataLoader 中提前生成 `freq_x/freq_mask`，而是保留
+时域输入：
+
+```text
+x [C, L_i]
+-> pad to max_L
+-> time_x    [B, C, max_L]
+-> time_mask [B, max_L]
+```
+
+`FrequencyOnlyBackbone` 内部再按 tokenizer 选择频域 token 构造方式：
+
+```text
+patch_fft:
+  time_x/time_mask
+  -> physical-time local log1p(abs(rFFT) / patch_len) patches
+  -> local frequency-bin query attention
+
+fft_patch_conv:
+  time_x/time_mask
+  -> global log1p(abs(rFFT) / valid_len) magnitude
+  -> fixed-bin Conv1d frequency patches
+```
+
+### 2.4 timefreq + global_fft
 
 `timefreq` 同时构造时域输入和频域输入：
 
 ```text
 x [C, L]
 -> time_x = normalize(x)
--> freq_x = abs(rfft(time_x))
+-> freq_x = log1p(abs(rfft(time_x)) / L)
 -> pad_timefreq_collate
    -> time_x/time_mask
    -> 删除 freq_x 的 DC bin
@@ -152,6 +186,24 @@ x [C, L]
 ```
 
 如果设置 `--fft_device gpu`，数据加载阶段不会直接产出 `freq_x`，而是保留归一化后的 `fft_source_x`。batch 移动到训练设备后，`apply_gpu_fft_batch()` 再计算 FFT、删除 DC bin、截断或 padding，并生成同样语义的 `freq_x/freq_mask`。
+
+### 2.5 timefreq + patch_fft / fft_patch_conv
+
+模型内 FFT tokenizer 的 `timefreq` 路径不构造 DataLoader 频谱，而是让时域分支和
+频域分支共享同一个时域 batch：
+
+```text
+x [C, L_i]
+-> pad to max_L
+-> time_x    [B, C, max_L]
+-> time_mask [B, max_L]
+
+time branch:
+  time_x/time_mask -> ContinuousTimeTokenizer
+
+frequency branch:
+  time_x/time_mask -> PatchFFTTokenizer 或 FFTPatchConvTokenizer
+```
 
 ## 3. 时域分支
 
@@ -372,9 +424,8 @@ freq_tokens [B*C, F, D]
 time_x [B*C, 1, L]
 time_mask [B*C, L]
 -> 按 physical-time patch 切成 T 段
--> 每个有效 patch 做 rFFT magnitude
+-> 每个有效 patch 做 abs(rFFT) / patch_len 后 log1p
 -> drop DC
--> optional log1p magnitude
 -> batch 内按最长 local FFT bin 数动态 padding
 -> local frequency-bin tokens + log-frequency pos
 -> learnable query attention 聚合每个 patch 内频点
@@ -668,7 +719,8 @@ concat feature [B, 2D]
   patch_fft only，控制每个 local FFT 前是否加 Hann window。
 
 --patch_fft_log_magnitude / --no-patch_fft_log_magnitude
-  patch_fft only，控制 local FFT magnitude 是否做 log1p。
+  deprecated compatibility flag。当前 FFT magnitude 固定先除以 FFT length，
+  再做 log1p。
 
 --patch_fft_num_queries
   patch_fft only，控制每个 local spectrum 用几个 learnable query 聚合。
@@ -684,7 +736,7 @@ concat feature [B, 2D]
   只把 batch 内采样率不同的样本作为负样本；同采样率的非配对样本不进 NT-Xent 分母。
 
 --time_fft_recon_bins
-  time_fft_recon only。控制从 time encoder pooled feature 重建的 raw abs(rFFT)
-  magnitude bin 数，包含 DC bin。默认 0 表示按训练集最大原始窗口长度推断完整
+  time_fft_recon only。控制从 time encoder pooled feature 重建的
+  log1p(abs(rFFT) / length) magnitude bin 数，包含 DC bin。默认 0 表示按训练集最大原始窗口长度推断完整
   rFFT 长度，短样本右侧 padding；设为正数时使用该固定长度对齐。loss 只在真实 bin 上计算。
 ```

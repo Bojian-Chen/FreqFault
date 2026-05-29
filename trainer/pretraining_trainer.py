@@ -110,7 +110,10 @@ def _batch_to_x(batch, device, args):
                     moved[key] = value.float().to(device)
                 else:
                     moved[key] = value.to(device)
-            return apply_gpu_fft_batch(moved, args)
+            moved = apply_gpu_fft_batch(moved, args)
+            if getattr(args, "model_arch", "") in ["unifault", "TF-ProFM"]:
+                return moved["time_x"]
+            return moved
         x = batch["x"]
     else:
         x = batch

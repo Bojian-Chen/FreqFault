@@ -106,7 +106,8 @@ class ResampleLength:
 class FFTMagnitude:
     def __call__(self, x):
         length = max(1, int(x.shape[-1]))
-        return (torch.fft.rfft(x.float(), dim=-1).abs() / float(length)).contiguous()
+        spec = torch.fft.rfft(x.float(), dim=-1).abs() / float(length)
+        return torch.log1p(spec).contiguous()
 
 
 class TimeFrequencyPair:
@@ -1277,6 +1278,7 @@ def _gpu_fft_to_frequency(time_x, time_mask, max_freq_bins):
         indices = torch.nonzero(valid_lengths == valid_len_tensor, as_tuple=False).flatten()
         source = time_x.index_select(0, indices)[..., :valid_len]
         spec = torch.fft.rfft(source.float(), dim=-1).abs() / float(valid_len)
+        spec = torch.log1p(spec)
         if spec.size(-1) > 0:
             spec = spec[..., 1:]
         copy_len = min(int(spec.size(-1)), freq_output_len)
@@ -1332,12 +1334,24 @@ def apply_gpu_fft_batch(batch, args):
     return batch
 
 
-def pad_stft_collate(batch):
+def pad_stft_collate(batch, flatten_channels=False):
     xs = [item[0] for item in batch]
     ys = [item[1] for item in batch]
 
     num_bands = len(xs[0]["stft_bands"])
-    num_channels = int(xs[0]["stft_bands"][0].shape[0])
+    if flatten_channels:
+        num_channels = 1
+    else:
+        num_channels = int(xs[0]["stft_bands"][0].shape[0])
+        for x in xs:
+            sample_channels = int(x["stft_bands"][0].shape[0])
+            if sample_channels != num_channels:
+                raise ValueError(
+                    "Batch contains mixed channel counts (%d and %d). "
+                    "Use pretraining channel flattening or batch samples with "
+                    "consistent channel counts for supervised training."
+                    % (num_channels, sample_channels)
+                )
     num_frames = max(
         int(band.shape[-1])
         for x in xs
@@ -1353,53 +1367,56 @@ def pad_stft_collate(batch):
     stft_bin_masks = []
     stft_freqs = []
     stft_band_masks = []
-    for x in xs:
-        sample_bands = []
-        sample_bin_masks = []
-        sample_freqs = []
-        for band_id in range(num_bands):
-            band = x["stft_bands"][band_id]
-            freqs = x["stft_freqs"][band_id]
-            valid_bins = int(band.shape[-2])
+    output_ys = []
+    raw_lengths = []
+    for item, x, y in zip(batch, xs, ys):
+        sample_channels = int(x["stft_bands"][0].shape[0])
+        raw_len = _raw_len_for_item(item, int(x.get("raw_len", 0)))
+        channel_ids = range(sample_channels) if flatten_channels else [None]
+        for channel_id in channel_ids:
+            sample_bands = []
+            sample_bin_masks = []
+            sample_freqs = []
+            for band_id in range(num_bands):
+                band = x["stft_bands"][band_id]
+                freqs = x["stft_freqs"][band_id]
+                if channel_id is not None:
+                    band = band[channel_id:channel_id + 1]
+                valid_bins = int(band.shape[-2])
 
-            padded_band = band.new_zeros(num_channels, max_freq_bins, num_frames)
-            if valid_bins > 0:
-                padded_band[:, :valid_bins, :band.shape[-1]] = band
-            sample_bands.append(padded_band)
+                padded_band = band.new_zeros(num_channels, max_freq_bins, num_frames)
+                if valid_bins > 0:
+                    padded_band[:, :valid_bins, :band.shape[-1]] = band
+                sample_bands.append(padded_band)
 
-            bin_mask = torch.zeros(max_freq_bins, dtype=torch.bool)
-            bin_mask[:valid_bins] = True
-            sample_bin_masks.append(bin_mask)
+                bin_mask = torch.zeros(max_freq_bins, dtype=torch.bool)
+                bin_mask[:valid_bins] = True
+                sample_bin_masks.append(bin_mask)
 
-            padded_freqs = freqs.new_zeros(max_freq_bins)
-            if valid_bins > 0:
-                padded_freqs[:valid_bins] = freqs
-            sample_freqs.append(padded_freqs)
+                padded_freqs = freqs.new_zeros(max_freq_bins)
+                if valid_bins > 0:
+                    padded_freqs[:valid_bins] = freqs
+                sample_freqs.append(padded_freqs)
 
-        stft_xs.append(torch.stack(sample_bands, dim=0))
-        stft_bin_masks.append(torch.stack(sample_bin_masks, dim=0))
-        stft_freqs.append(torch.stack(sample_freqs, dim=0))
-        stft_band_masks.append(x["stft_band_mask"].to(dtype=torch.bool))
+            stft_xs.append(torch.stack(sample_bands, dim=0))
+            stft_bin_masks.append(torch.stack(sample_bin_masks, dim=0))
+            stft_freqs.append(torch.stack(sample_freqs, dim=0))
+            stft_band_masks.append(x["stft_band_mask"].to(dtype=torch.bool))
+            output_ys.append(y)
+            raw_lengths.append(torch.tensor(raw_len, dtype=torch.long))
 
-    y0 = ys[0]
+    y0 = output_ys[0]
     if torch.is_tensor(y0):
-        y = torch.stack(ys, dim=0)
+        y = torch.stack(output_ys, dim=0)
     else:
-        y = torch.as_tensor(ys)
+        y = torch.as_tensor(output_ys)
 
     return {
         "stft_x": torch.stack(stft_xs, dim=0),
         "stft_bin_mask": torch.stack(stft_bin_masks, dim=0),
         "stft_band_mask": torch.stack(stft_band_masks, dim=0),
         "stft_freqs": torch.stack(stft_freqs, dim=0),
-        "raw_len": _batch_raw_lengths(
-            batch,
-            [
-                int(x["raw_len"].item()) if torch.is_tensor(x.get("raw_len"))
-                else int(x.get("raw_len", 0))
-                for x in xs
-            ],
-        ),
+        "raw_len": torch.stack(raw_lengths, dim=0),
         "y": y,
     }
 

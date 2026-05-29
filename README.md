@@ -12,12 +12,14 @@
 `model_arch` 会自动选择内部数据流，不需要手动设置输入域：
 
 ```text
-unifault  -> ResampleLength(unifault_resample_len)
-time_only -> time_x, time_mask, y
-freq_only -> freq_x, freq_mask, y
-timefreq  -> time_x, time_mask, freq_x, freq_mask, y
-stft_vit  -> stft_x, stft_bin_mask, stft_band_mask, stft_freqs, y
-TF-ProFM  -> ResampleLength(tf_profm_input_len=2048)
+unifault                               -> ResampleLength(unifault_resample_len)
+time_only                              -> time_x, time_mask, y
+freq_only + global_fft                 -> freq_x, freq_mask, y
+freq_only + patch_fft / fft_patch_conv -> time_x, time_mask, y
+timefreq + global_fft                  -> time_x, time_mask, freq_x, freq_mask, y
+timefreq + patch_fft / fft_patch_conv  -> time_x, time_mask, y
+stft_vit                               -> stft_x, stft_bin_mask, stft_band_mask, stft_freqs, y
+TF-ProFM                               -> ResampleLength(tf_profm_input_len=2048)
 ```
 
 通道处理遵循 UniFault 的预训练/微调思路：
@@ -136,10 +138,14 @@ UniFault only:
   --unifault_patch_size
 
 time_only/timefreq:
+  --time_frequency_embed_dim
+  --time_frequency_heads
   --time_patch_seconds
   --time_transformer_layers
 
 freq_only/timefreq:
+  --time_frequency_embed_dim
+  --time_frequency_heads
   --freq_max_bins
   --freq_transformer_layers
 
@@ -193,6 +199,8 @@ train data augmentation:
 --window_seconds 0.1
 --unifault_resample_len 1024
 --unifault_patch_size 64
+--time_frequency_embed_dim 0
+--time_frequency_heads 0
 --time_patch_seconds 0.005
 --time_patch_aggregation {rbf,attention}
 --freq_max_bins 600
@@ -222,7 +230,7 @@ train data augmentation:
 推断采样率，只把 batch 内采样率不同的样本作为负样本；默认关闭，保持标准
 batch 内全负样本行为。该功能依赖 batch 中存在 `raw_len` metadata；多通道
 contrastive 预训练时会按通道展开到 `[B*C]`。  
-`--time_fft_recon_bins 0` 表示按训练集最大原始窗口长度推断完整 rFFT magnitude 长度，并对短样本右侧 padding；设为正数时使用该固定长度对齐。  
+`--time_fft_recon_bins 0` 表示按训练集最大原始窗口长度推断完整 log1p(abs(rFFT) / length) magnitude 长度，并对短样本右侧 padding；设为正数时使用该固定长度对齐。  
 `--freq_max_bins` 表示 `freq_only/timefreq` 保留前 N 个非 DC FFT bins；0Hz/DC
 bin 总是丢弃。
 

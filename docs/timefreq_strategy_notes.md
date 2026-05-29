@@ -93,7 +93,7 @@ fft_patch_conv
 这是最直接的频域基线：
 
 ```text
-x -> normalize(x) -> abs(rFFT(x)) / length -> drop DC bin -> keep/pad freq_max_bins
+x -> normalize(x) -> log1p(abs(rFFT(x)) / length) -> drop DC bin -> keep/pad freq_max_bins
 ```
 
 每个非 DC FFT bin 作为一个 token，幅值通过 `Linear(1 -> D)` 投影，再加入
@@ -192,7 +192,7 @@ negative: other samples in batch
 另外，`time_only` 还支持 `time_fft_recon`：
 
 ```text
-time_feature -> reconstruction head -> rFFT magnitude target
+time_feature -> reconstruction head -> log1p(abs(rFFT) / length) magnitude target
 ```
 
 这个目标用于检查时域 encoder 的表征是否保留频域可恢复信息。
@@ -323,7 +323,7 @@ classifier(feature)
 - `time_patch_aggregation`：`attention` vs `rbf`。
 - `freq_tokenizer`：`global_fft` vs `patch_fft` vs `fft_patch_conv`。
 - `patch_fft_window`：`rect` vs `hann`。
-- `patch_fft_log_magnitude`：是否压缩频谱动态范围。
+- `patch_fft_log_magnitude`：兼容旧配置；当前 FFT magnitude 固定做 `/ length + log1p`。
 - `freq_max_bins`：频率上限。
 - `freq_patch_size`：`fft_patch_conv` 的频域 patch 大小。
 

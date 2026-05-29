@@ -4,6 +4,24 @@ import argparse
 def add_time_frequency_arguments(parser):
     group = parser.add_argument_group("time/frequency branch configuration")
     group.add_argument(
+        "--time_frequency_embed_dim",
+        type=int,
+        default=64,
+        help=(
+            "time_only/freq_only/timefreq: override Transformer embedding "
+            "dimension. Use 0 for the model-size default."
+        ),
+    )
+    group.add_argument(
+        "--time_frequency_heads",
+        type=int,
+        default=4,
+        help=(
+            "time_only/freq_only/timefreq: override Transformer attention "
+            "heads. Use 0 for the model-size default."
+        ),
+    )
+    group.add_argument(
         "--time_patch_seconds",
         type=float,
         default=0.00625,
@@ -31,7 +49,7 @@ def add_time_frequency_arguments(parser):
     group.add_argument(
         "--freq_tokenizer",
         choices=["global_fft", "patch_fft", "fft_patch_conv"],
-        default="patch_fft",
+        default="global_fft",
         help=(
             "freq_only/timefreq: frequency tokenizer mode. global_fft keeps the "
             "existing one-global-FFT-bin-per-token path; patch_fft builds "
@@ -92,7 +110,10 @@ def add_time_frequency_arguments(parser):
         "--patch_fft_log_magnitude",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help="patch_fft only: apply log1p to each local FFT magnitude.",
+        help=(
+            "Deprecated compatibility flag. FFT magnitudes are always scaled by "
+            "their FFT length and transformed with log1p."
+        ),
     )
     group.add_argument(
         "--patch_fft_num_queries",
@@ -103,4 +124,3 @@ def add_time_frequency_arguments(parser):
             "local frequency-bin tokens inside each time patch."
         ),
     )
-

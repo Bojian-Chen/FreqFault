@@ -74,6 +74,9 @@ def build_parser():
             "MFPT",
             "HITSM_SpectraQuest",
             "HITSM_self_built",
+            "HUST_Bearing",
+            "HUST_Gearbox",
+            "HUST_Motor",
             # "MCC5-THU-Motor",
             # "MCC5-THU-Gearbox",
             # "TORINO",
@@ -86,7 +89,7 @@ def build_parser():
     parser.add_argument(
         "--finetune_data_ids",
         nargs="*",
-        default=["PU"],
+        default=["PU", "MCC5-THU-Motor", "MCC5-THU-Gearbox"],
         help="Dataset folders under finetune_data_dir. Empty means auto-detect all.",
     )
 

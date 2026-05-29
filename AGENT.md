@@ -43,7 +43,7 @@ Put the rest of the arguments in `cli_args/`:
   modules.
 - `cli_args/unifault.py`: UniFault-only arguments.
 - `cli_args/time_frequency.py`: `time_only`, `freq_only`, and `timefreq`
-  branch arguments.
+  branch arguments, including optional branch-local model dimension overrides.
 - `cli_args/stft_vit.py`: STFT-ViT-only arguments.
 - `cli_args/tf_profm.py`: TF-ProFM-only arguments.
 - `cli_args/pretraining.py`: pretraining objective arguments, including

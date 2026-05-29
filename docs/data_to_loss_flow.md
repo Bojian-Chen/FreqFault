@@ -92,7 +92,7 @@ x
 x -> TF-ProFM feature -> classifier -> classification_loss
 ```
 
-## 4. Time Only
+## 4. Time Only (`model/time_only.py`)
 
 Transform/collate：
 
@@ -150,7 +150,9 @@ time_x/time_mask
 -> classification_loss
 ```
 
-## 5. Freq Only
+## 5. Freq Only (`model/freq_only.py`)
+
+### 5.1 global_fft
 
 Transform/collate：
 
@@ -158,7 +160,7 @@ Transform/collate：
 x [C, L]
 -> optional train augmentation
 -> normalization
--> FFTMagnitude = abs(rfft(x))
+-> FFTMagnitude = log1p(abs(rfft(x)) / L)
 -> pad_frequency_collate
 -> drop 0Hz/DC bin
 -> keep first freq_max_bins non-DC bins
@@ -204,7 +206,65 @@ freq_x/freq_mask
 -> classification_loss
 ```
 
-## 6. TimeFreq
+### 5.2 patch_fft / fft_patch_conv
+
+这两个 tokenizer 不在 DataLoader 中预先生成 `freq_x`。它们走时域 batch，
+频域 token 在 `FrequencyOnlyBackbone` 内部由 `time_x/time_mask` 生成。
+
+Transform/collate：
+
+```text
+x [C, L]
+-> optional train augmentation
+-> normalization
+-> pad_time_collate
+-> time_x [B, C, max_L]
+-> time_mask [B, max_L]
+```
+
+预训练：
+
+```text
+contrastive:
+time_x/time_mask
+-> masked time shift view1
+-> model-side FFT tokenizer
+   patch_fft:
+     local physical-time rFFT patches
+   fft_patch_conv:
+     global rFFT -> fixed-bin Conv1d patches
+-> freq encoder
+-> freq_projector
+-> z1 [B, contrastive_projection_dim]
+
+time_x/time_mask
+-> masked scale+jitter view2
+-> same model-side FFT tokenizer
+-> freq encoder
+-> freq_projector
+-> z2 [B, contrastive_projection_dim]
+
+NTXentLoss(z1, z2)
+```
+
+微调：
+
+```text
+time_x/time_mask
+-> model-side FFT tokenizer
+-> freq encoder
+-> freq_feature [B, D]
+-> single-branch classifier
+-> logits [B, num_classes]
+-> classification_loss
+```
+
+`freq_only + patch_fft` 当前不支持 MAE；`freq_only + fft_patch_conv`
+可走频域 patch MAE。
+
+## 6. TimeFreq (`model/timefreq.py`)
+
+### 6.1 global_fft
 
 Transform/collate：
 
@@ -214,7 +274,7 @@ x [C, L]
 -> normalization
 -> TimeFrequencyPair
    -> time_x [C, L]
-   -> freq_x [C, F] = abs(rfft(time_x))
+   -> freq_x [C, F] = log1p(abs(rfft(time_x)) / L)
 -> pad_timefreq_collate
    -> time_x [B, C, max_L]
    -> time_mask [B, max_L]
@@ -254,6 +314,62 @@ NTXentLoss(z_time, z_freq)
 ```text
 time_x/time_mask -> time encoder -> time_feature [B, D]
 freq_x/freq_mask -> freq encoder -> freq_feature [B, D]
+[time_feature, freq_feature] -> concat [B, 2D]
+-> dual-branch classifier
+-> logits [B, num_classes]
+-> classification_loss
+```
+
+### 6.2 patch_fft / fft_patch_conv
+
+这两个 tokenizer 让 `timefreq` 两个分支都从同一个 `time_x/time_mask`
+出发。时域分支做 patch-by-time；频域分支在模型内部计算局部或全局 FFT token。
+
+Transform/collate：
+
+```text
+x [C, L]
+-> optional train augmentation
+-> normalization
+-> pad_time_collate
+-> time_x [B, C, max_L]
+-> time_mask [B, max_L]
+```
+
+预训练：
+
+```text
+contrastive only:
+time_x/time_mask
+-> ContinuousTimeTokenizer
+-> time encoder
+-> time_feature [B, D]
+-> time_projector
+-> z_time [B, contrastive_projection_dim]
+
+time_x/time_mask
+-> model-side FFT tokenizer
+   patch_fft:
+     split by physical-time patches
+     local log1p(abs(rFFT) / patch_len) magnitude
+     query attention over local frequency bins
+   fft_patch_conv:
+     global log1p(abs(rFFT) / valid_len) magnitude
+     fixed-bin frequency patches
+     Conv1d patch projection
+-> freq encoder
+-> freq_feature [B, D]
+-> freq_projector
+-> z_freq [B, contrastive_projection_dim]
+
+NTXentLoss(z_time, z_freq)
+```
+
+微调：
+
+```text
+time_x/time_mask -> time encoder -> time_feature [B, D]
+time_x/time_mask -> model-side FFT tokenizer -> freq encoder -> freq_feature [B, D]
 [time_feature, freq_feature] -> concat [B, 2D]
 -> dual-branch classifier
 -> logits [B, num_classes]

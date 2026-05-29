@@ -65,6 +65,14 @@ def apply_model_config(args):
             continue
         setattr(args, key, value)
 
+    if args.model_arch in ["time_only", "freq_only", "timefreq"]:
+        time_frequency_embed_dim = int(getattr(args, "time_frequency_embed_dim", 0))
+        time_frequency_heads = int(getattr(args, "time_frequency_heads", 0))
+        if time_frequency_embed_dim > 0:
+            args.embed_dim = time_frequency_embed_dim
+        if time_frequency_heads > 0:
+            args.heads = time_frequency_heads
+
 
 def configure_model_arch(args):
     if args.pretrain_method == "contrastive" and args.contrastive_projection_dim <= 0:
@@ -387,10 +395,7 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
             stft_band_edges_hz=args.stft_band_edges_hz,
             fft_device=args.fft_device,
         )
-        flatten_pretrain_channels = (
-            (not require_targets) and
-            args.model_arch in ["time_only", "freq_only", "timefreq"]
-        )
+        flatten_pretrain_channels = not require_targets
         if args.input_domain == "fft_mag":
             if args.fft_device == "gpu":
                 collate_fn = functools.partial(
@@ -427,7 +432,15 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
                     flatten_channels=flatten_pretrain_channels,
                 )
         elif args.input_domain == "stft":
-            collate_fn = pad_stft_collate
+            collate_fn = functools.partial(
+                pad_stft_collate,
+                flatten_channels=flatten_pretrain_channels,
+            )
+        elif args.input_domain == "time" and not require_targets:
+            collate_fn = functools.partial(
+                pad_time_collate,
+                flatten_channels=flatten_pretrain_channels,
+            )
         else:
             collate_fn = None
         dataloaders[split] = build_file_dataloader(

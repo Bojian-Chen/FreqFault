@@ -7,10 +7,10 @@ from model.mae import MaskedAutoencoderTimeOnly
 from model.model_unifault import Transformer_bkbone
 from model.stft_vit import STFTViTBackbone
 from model.tf_profm import TFProFMBackbone
-from model.time_frequency import FrequencyOnlyBackbone
-from model.time_frequency import TimeFrequencyBackbone
-from model.time_frequency import TimeFFTReconstructionBackbone
-from model.time_frequency import TimeOnlyBackbone
+from model.freq_only import FrequencyOnlyBackbone
+from model.time_only import TimeFFTReconstructionBackbone
+from model.time_only import TimeOnlyBackbone
+from model.timefreq import TimeFrequencyBackbone
 
 
 def build_model(args, num_classes=None, for_pretraining=False):

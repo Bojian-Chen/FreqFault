@@ -39,11 +39,34 @@ stft_vit  -> STFT 分带 ViT 分支
 模型由 `model/factory.py` 创建：
 
 ```text
-time_only -> TimeOnlyBackbone
-freq_only -> FrequencyOnlyBackbone
-timefreq  -> TimeFrequencyBackbone
+time_only -> model/time_only.py::TimeOnlyBackbone
+             model/time_only.py::TimeFFTReconstructionBackbone
+
+freq_only -> model/freq_only.py::FrequencyOnlyBackbone
+
+timefreq  -> model/timefreq.py::TimeFrequencyBackbone
+
 stft_vit  -> STFTViTBackbone
 unifault  -> Transformer_bkbone / MaskedAutoencoderTimeSeries
+```
+
+共享实现拆分为：
+
+```text
+model/time_frequency_tokenizers.py:
+  ContinuousTimeTokenizer
+  FrequencyBinTokenizer
+  PatchFFTTokenizer
+  FFTPatchConvTokenizer
+
+model/time_frequency_common.py:
+  Transformer encoder 构造
+  masked pooling
+  通道展开/通道 mean
+  contrastive augmentation helpers
+
+model/time_frequency.py:
+  兼容旧 import 的 re-export 层，不再承载 backbone 实现
 ```
 
 MoE 路径已经废弃，不再作为有效 `model_arch` 暴露。
@@ -51,14 +74,16 @@ MoE 路径已经废弃，不再作为有效 `model_arch` 暴露。
 ## 3. 数据路由
 
 用户不需要设置 `input_domain`。`configure_model_arch()` 会按 `model_arch`
-自动设置内部数据流：
+和 `freq_tokenizer` 自动设置内部数据流：
 
 ```text
-unifault  -> input_domain=time
-time_only -> input_domain=time_masked
-freq_only -> input_domain=fft_mag，模型内 FFT tokenizer 时为 time_masked
-timefreq  -> input_domain=timefreq，模型内 FFT tokenizer 时为 time_masked
-stft_vit  -> input_domain=stft
+unifault                                  -> input_domain=time
+time_only                                 -> input_domain=time_masked
+freq_only + global_fft                    -> input_domain=fft_mag
+freq_only + patch_fft / fft_patch_conv    -> input_domain=time_masked
+timefreq + global_fft                     -> input_domain=timefreq
+timefreq + patch_fft / fft_patch_conv     -> input_domain=time_masked
+stft_vit                                  -> input_domain=stft
 ```
 
 对应 transform/collate：
@@ -70,14 +95,14 @@ unifault:
   -> normalization
   -> default collate
 
-time_only:
+time_only (`model/time_only.py`):
   ToChannelFirst
   -> optional train augmentation
   -> normalization
   -> pad_time_collate
   -> time_x/time_mask/y
 
-freq_only:
+freq_only + global_fft (`model/freq_only.py`):
   ToChannelFirst
   -> optional train augmentation
   -> normalization
@@ -87,17 +112,32 @@ freq_only:
   -> keep first freq_max_bins non-DC bins
   -> freq_x/freq_mask/y
 
-timefreq:
+freq_only + patch_fft/fft_patch_conv (`model/freq_only.py`):
+  ToChannelFirst
+  -> optional train augmentation
+  -> normalization
+  -> pad_time_collate
+  -> model-side FFT tokenizer reads time_x/time_mask
+
+timefreq + global_fft (`model/timefreq.py`):
   ToChannelFirst
   -> optional train augmentation
   -> normalization
   -> TimeFrequencyPair
      -> time_x
-     -> freq_x = abs(rfft(time_x))
+     -> freq_x = log1p(abs(rfft(time_x)) / L)
   -> pad_timefreq_collate
   -> drop DC bin
   -> keep first freq_max_bins non-DC bins
   -> time_x/time_mask/freq_x/freq_mask/y
+
+timefreq + patch_fft/fft_patch_conv (`model/timefreq.py`):
+  ToChannelFirst
+  -> optional train augmentation
+  -> normalization
+  -> pad_time_collate
+  -> both branches read time_x/time_mask
+  -> frequency branch computes model-side FFT tokens
 
 stft_vit:
   ToChannelFirst
@@ -215,7 +255,7 @@ learnable query attention 聚合每个时间 patch 内的频率 bin token。
 
 ```text
 time_x/time_mask
--> abs(rFFT(valid time_x))
+-> log1p(abs(rFFT(valid time_x)) / valid_len)
 -> drop DC, keep first freq_max_bins non-DC bins
 -> pad to multiple of freq_patch_size
 -> concatenate [magnitude, log-frequency coordinate]
@@ -255,16 +295,28 @@ NTXentLoss(z1, z2)
 `freq_only`：
 
 ```text
-freq_x -> frequency augmentation view1 -> freq_feature -> freq_projector -> z1
-freq_x -> frequency augmentation view2 -> freq_feature -> freq_projector -> z2
+global_fft:
+  freq_x -> frequency augmentation view1 -> freq_feature -> freq_projector -> z1
+  freq_x -> frequency augmentation view2 -> freq_feature -> freq_projector -> z2
+
+patch_fft / fft_patch_conv:
+  time_x -> masked time shift view1 -> model-side FFT tokenizer -> freq_feature -> freq_projector -> z1
+  time_x -> masked scale+jitter view2 -> model-side FFT tokenizer -> freq_feature -> freq_projector -> z2
+
 NTXentLoss(z1, z2)
 ```
 
 `timefreq`：
 
 ```text
-time_x -> time_feature -> time_projector -> z_time
-freq_x -> freq_feature -> freq_projector -> z_freq
+global_fft:
+  time_x -> time_feature -> time_projector -> z_time
+  freq_x -> freq_feature -> freq_projector -> z_freq
+
+patch_fft / fft_patch_conv:
+  time_x -> time_feature -> time_projector -> z_time
+  time_x -> model-side FFT tokenizer -> freq_feature -> freq_projector -> z_freq
+
 NTXentLoss(z_time, z_freq)
 ```
 
@@ -298,7 +350,7 @@ freq_only:
     time_x/time_mask -> FFTPatchConvTokenizer -> freq patch tokens
     -> random mask valid frequency patches
     -> freq_encoder visible tokens
-    -> MAE decoder reconstruct masked raw FFT magnitude patches
+    -> MAE decoder reconstruct masked log-scaled FFT magnitude patches
 
 stft_vit:
   stft_x/masks -> per-band STFT patches
@@ -329,15 +381,26 @@ time_feature [B, D]
 `freq_only`：
 
 ```text
-freq_feature [B, D]
--> 同上单分支分类头
+global_fft:
+  freq_x/freq_mask -> freq_feature [B, D]
+
+patch_fft / fft_patch_conv:
+  time_x/time_mask -> model-side FFT tokenizer -> freq_feature [B, D]
+
+freq_feature [B, D] -> 同上单分支分类头
 ```
 
 `timefreq`：
 
 ```text
-time_feature [B, D]
-freq_feature [B, D]
+global_fft:
+  time_x/time_mask -> time_feature [B, D]
+  freq_x/freq_mask -> freq_feature [B, D]
+
+patch_fft / fft_patch_conv:
+  time_x/time_mask -> time_feature [B, D]
+  time_x/time_mask -> model-side FFT tokenizer -> freq_feature [B, D]
+
 -> concat [B, 2D]
 -> LayerNorm(2D)
 -> Linear(2D -> D)

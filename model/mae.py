@@ -10,12 +10,12 @@ from .stft_vit import STFTBandViT
 from .stft_vit import _parse_band_edges
 from .stft_vit import _flatten_stft_channels
 from .stft_vit import _single_channel_args as _single_channel_stft_args
-from .time_frequency import ContinuousTimeTokenizer
-from .time_frequency import FFTPatchConvTokenizer
-from .time_frequency import FrequencyBinTokenizer
-from .time_frequency import _flatten_channel_samples
-from .time_frequency import _make_transformer_encoder
-from .time_frequency import _single_channel_args as _single_channel_timefreq_args
+from .time_frequency_common import _flatten_channel_samples
+from .time_frequency_common import _make_transformer_encoder
+from .time_frequency_common import _single_channel_args as _single_channel_timefreq_args
+from .time_frequency_tokenizers import ContinuousTimeTokenizer
+from .time_frequency_tokenizers import FFTPatchConvTokenizer
+from .time_frequency_tokenizers import FrequencyBinTokenizer
 
 
 def get_1d_sincos_pos_embed(embed_dim, num_patches):
