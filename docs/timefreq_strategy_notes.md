@@ -93,7 +93,7 @@ fft_patch_conv
 这是最直接的频域基线：
 
 ```text
-x -> abs(rFFT(x)) / length -> drop DC bin -> keep/pad freq_max_bins
+x -> normalize(x) -> abs(rFFT(x)) / length -> drop DC bin -> keep/pad freq_max_bins
 ```
 
 每个非 DC FFT bin 作为一个 token，幅值通过 `Linear(1 -> D)` 投影，再加入

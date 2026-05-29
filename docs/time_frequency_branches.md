@@ -142,8 +142,8 @@ freq_mask [B, F]
 
 ```text
 x [C, L]
--> time_x = x
--> freq_x = abs(rfft(x))
+-> time_x = normalize(x)
+-> freq_x = abs(rfft(time_x))
 -> pad_timefreq_collate
    -> time_x/time_mask
    -> 删除 freq_x 的 DC bin
@@ -151,7 +151,7 @@ x [C, L]
    -> freq_x/freq_mask
 ```
 
-如果设置 `--fft_device gpu`，数据加载阶段不会直接产出 `freq_x`，而是保留 `fft_source_x`。batch 移动到训练设备后，`apply_gpu_fft_batch()` 再计算 FFT、删除 DC bin、截断或 padding，并生成同样语义的 `freq_x/freq_mask`。
+如果设置 `--fft_device gpu`，数据加载阶段不会直接产出 `freq_x`，而是保留归一化后的 `fft_source_x`。batch 移动到训练设备后，`apply_gpu_fft_batch()` 再计算 FFT、删除 DC bin、截断或 padding，并生成同样语义的 `freq_x/freq_mask`。
 
 ## 3. 时域分支
 

@@ -80,8 +80,8 @@ time_only:
 freq_only:
   ToChannelFirst
   -> optional train augmentation
-  -> FFTMagnitude
   -> normalization
+  -> FFTMagnitude
   -> pad_frequency_collate
   -> drop DC bin
   -> keep first freq_max_bins non-DC bins
@@ -90,6 +90,7 @@ freq_only:
 timefreq:
   ToChannelFirst
   -> optional train augmentation
+  -> normalization
   -> TimeFrequencyPair
      -> time_x
      -> freq_x = abs(rfft(time_x))

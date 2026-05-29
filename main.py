@@ -74,12 +74,12 @@ def build_parser():
             "MFPT",
             "HITSM_SpectraQuest",
             "HITSM_self_built",
-            "MCC5-THU-Motor",
-            "MCC5-THU-Gearbox",
-            "TORINO",
-            "UO",
-            "IMS_FD",
-            "WT",
+            # "MCC5-THU-Motor",
+            # "MCC5-THU-Gearbox",
+            # "TORINO",
+            # "UO",
+            # "IMS_FD",
+            # "WT",
         ],
         help="Dataset folders under pretrain_data_dir. Empty means auto-detect all.",
     )
@@ -132,7 +132,7 @@ def _ddp_worker(local_rank, args):
     os.environ.setdefault("MASTER_ADDR", args.master_addr)
     os.environ.setdefault("MASTER_PORT", str(args.master_port))
     run(args)
-
+ 
 
 def launch_or_run(args):
     device_ids = _parse_devices(args.devices)

@@ -157,8 +157,8 @@ Transform/collate：
 ```text
 x [C, L]
 -> optional train augmentation
--> FFTMagnitude = abs(rfft(x))
 -> normalization
+-> FFTMagnitude = abs(rfft(x))
 -> pad_frequency_collate
 -> drop 0Hz/DC bin
 -> keep first freq_max_bins non-DC bins
@@ -211,9 +211,10 @@ Transform/collate：
 ```text
 x [C, L]
 -> optional train augmentation
+-> normalization
 -> TimeFrequencyPair
    -> time_x [C, L]
-   -> freq_x [C, F] = abs(rfft(x))
+   -> freq_x [C, F] = abs(rfft(time_x))
 -> pad_timefreq_collate
    -> time_x [B, C, max_L]
    -> time_mask [B, max_L]
