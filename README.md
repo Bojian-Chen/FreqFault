@@ -202,6 +202,7 @@ train data augmentation:
 --time_frequency_embed_dim 0
 --time_frequency_heads 0
 --time_patch_seconds 0.005
+--time_patch_attention {lipm_mhsa,mha}
 --freq_max_bins 600
 --freq_bin_dropout 0.05
 --time_transformer_layers 4

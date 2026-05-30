@@ -8,7 +8,7 @@ from model.time_frequency_common import _sincos_from_values
 
 
 class ContinuousTimeTokenizer(nn.Module):
-    """Patch-by-physical-time tokenizer with LiPM-style intra-patch attention."""
+    """Patch-by-physical-time tokenizer with selectable intra-patch attention."""
 
     def __init__(self, args):
         super().__init__()
@@ -17,17 +17,23 @@ class ContinuousTimeTokenizer(nn.Module):
         self.num_heads = int(args.heads)
         self.window_seconds = float(args.window_seconds)
         self.time_patch_seconds = float(args.time_patch_seconds)
+        self.time_patch_attention = getattr(args, "time_patch_attention", "lipm_mhsa")
 
+        if self.time_patch_attention not in ["lipm_mhsa", "mha"]:
+            raise ValueError(
+                "time_patch_attention must be lipm_mhsa or mha, got %s"
+                % self.time_patch_attention
+            )
         if self.num_heads <= 0:
             raise ValueError("heads must be > 0")
         if self.embed_dim % self.num_heads != 0:
             raise ValueError(
                 "embed_dim (%d) must be divisible by heads (%d) for "
-                "LiPM-style intra-patch attention"
+                "intra-patch attention"
                 % (self.embed_dim, self.num_heads)
             )
         self.head_dim = self.embed_dim // self.num_heads
-        if self.head_dim % 2 != 0:
+        if self.time_patch_attention == "lipm_mhsa" and self.head_dim % 2 != 0:
             raise ValueError(
                 "Per-head q/k dimension (%d) must be even for IrregularRoPE"
                 % self.head_dim
@@ -42,9 +48,18 @@ class ContinuousTimeTokenizer(nn.Module):
             int(math.ceil(self.window_seconds / self.time_patch_seconds - 1e-9)),
         )
         self.emb_token = nn.Parameter(torch.zeros(1, 1, self.num_channels))
-        self.q_proj = nn.Linear(self.num_channels, self.embed_dim)
-        self.k_proj = nn.Linear(self.num_channels, self.embed_dim)
-        self.v_proj = nn.Linear(self.num_channels, self.embed_dim)
+        if self.time_patch_attention == "lipm_mhsa":
+            self.q_proj = nn.Linear(self.num_channels, self.embed_dim, bias=False)
+            self.k_proj = nn.Linear(self.num_channels, self.embed_dim, bias=False)
+            self.v_proj = nn.Linear(self.num_channels, self.embed_dim, bias=False)
+        else:
+            self.point_proj = nn.Linear(self.num_channels, self.embed_dim)
+            self.attn_query = nn.Parameter(torch.zeros(1, 1, self.embed_dim))
+            self.mha_q_proj = nn.Linear(self.embed_dim, self.embed_dim, bias=False)
+            self.mha_k_proj = nn.Linear(self.embed_dim, self.embed_dim, bias=False)
+            self.mha_v_proj = nn.Linear(self.embed_dim, self.embed_dim, bias=False)
+            self.mha_out_proj = nn.Linear(self.embed_dim, self.embed_dim, bias=False)
+            self.patch_attention_norm = nn.LayerNorm(self.embed_dim)
         self.attn_drop = nn.Dropout(p=float(args.dropout))
         self.pos_drop = nn.Dropout(p=float(args.dropout))
 
@@ -59,7 +74,7 @@ class ContinuousTimeTokenizer(nn.Module):
                 device=x.device,
                 dtype=x.dtype,
             )
-            * -(math.log(10000.0) / x.size(-1))
+            * -(math.log(1000.0) / x.size(-1))
         )
         phase = time_values.to(device=x.device, dtype=x.dtype)
         phase = phase.unsqueeze(1).unsqueeze(-1) * theta.view(1, 1, 1, -1)
@@ -71,6 +86,85 @@ class ContinuousTimeTokenizer(nn.Module):
         rotated[..., 0::2] = x_even * cos_phase - x_odd * sin_phase
         rotated[..., 1::2] = x_even * sin_phase + x_odd * cos_phase
         return rotated
+
+    def _lipm_mhsa_patch_tokens(self, segment_tensor, segment_valid, time_values):
+        num_segments = segment_tensor.size(0)
+        emb = self.emb_token.expand(num_segments, 1, self.num_channels)
+        x_all = torch.cat([emb.to(dtype=segment_tensor.dtype), segment_tensor], dim=1)
+        t_all = torch.cat(
+            [
+                time_values.new_zeros(num_segments, 1),
+                time_values,
+            ],
+            dim=1,
+        )
+        valid_all = torch.cat(
+            [
+                torch.ones(
+                    num_segments,
+                    1,
+                    device=segment_tensor.device,
+                    dtype=torch.bool,
+                ),
+                segment_valid,
+            ],
+            dim=1,
+        )
+        seq_len = x_all.size(1)
+
+        q = self.q_proj(x_all)
+        k = self.k_proj(x_all)
+        v = self.v_proj(x_all)
+        q = q.view(num_segments, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
+        k = k.view(num_segments, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
+        v = v.view(num_segments, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
+        q = self._apply_irregular_rope(q, t_all)
+        k = self._apply_irregular_rope(k, t_all)
+
+        scores = torch.matmul(q, k.transpose(-2, -1)) / math.sqrt(float(self.head_dim))
+        key_mask = valid_all.unsqueeze(1).unsqueeze(2)
+        query_mask = valid_all.unsqueeze(1).unsqueeze(-1)
+        scores = scores.masked_fill(~key_mask, torch.finfo(scores.dtype).min)
+        attn = torch.softmax(scores, dim=-1)
+        attn = self.attn_drop(attn)
+        attn = attn * query_mask.to(dtype=attn.dtype)
+        attended = torch.matmul(attn, v)
+        attended = attended.transpose(1, 2).contiguous().view(
+            num_segments,
+            seq_len,
+            self.embed_dim,
+        )
+        return attended[:, 0, :]
+
+    def _mha_patch_tokens(self, segment_tensor, segment_valid, time_values):
+        point_features = self.point_proj(segment_tensor)
+        time_encoding = _sincos_from_values(
+            time_values,
+            self.embed_dim,
+        ).view(segment_tensor.size(0), segment_tensor.size(1), self.embed_dim)
+        point_features = point_features + time_encoding
+        num_segments, seq_len, _ = point_features.shape
+        query = self.attn_query.expand(segment_tensor.size(0), -1, -1)
+        q = self.mha_q_proj(query)
+        k = self.mha_k_proj(point_features)
+        v = self.mha_v_proj(point_features)
+        q = q.view(num_segments, 1, self.num_heads, self.head_dim).transpose(1, 2)
+        k = k.view(num_segments, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
+        v = v.view(num_segments, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
+
+        scores = torch.matmul(q, k.transpose(-2, -1)) / math.sqrt(float(self.head_dim))
+        key_mask = segment_valid.unsqueeze(1).unsqueeze(2)
+        scores = scores.masked_fill(~key_mask, torch.finfo(scores.dtype).min)
+        attn = torch.softmax(scores, dim=-1)
+        attn = self.attn_drop(attn)
+        token_values = torch.matmul(attn, v)
+        token_values = token_values.transpose(1, 2).contiguous().view(
+            num_segments,
+            1,
+            self.embed_dim,
+        )
+        token_values = self.mha_out_proj(token_values)
+        return self.patch_attention_norm(token_values.squeeze(1))
 
     def _window_plan(self, valid_lengths):
         plans = []
@@ -138,51 +232,24 @@ class ContinuousTimeTokenizer(nn.Module):
                     start:end,
                 ].transpose(0, 1)
                 segment_valid[segment_id, :length] = time_mask[batch_id, start:end]
-                time_values[segment_id, :length] = (
+                local_time = (
                     torch.arange(length, device=x.device, dtype=x.dtype) * float(dt)
                 )
+                time_scale = max(float(dt) * float(max(length - 1, 1)), 1e-6)
+                time_values[segment_id, :length] = local_time / time_scale
 
-        emb = self.emb_token.expand(num_segments, 1, self.num_channels)
-        x_all = torch.cat([emb.to(dtype=segment_tensor.dtype), segment_tensor], dim=1)
-        t_all = torch.cat(
-            [
-                time_values.new_zeros(num_segments, 1),
-                time_values,
-            ],
-            dim=1,
-        )
-        valid_all = torch.cat(
-            [
-                torch.ones(num_segments, 1, device=x.device, dtype=torch.bool),
+        if self.time_patch_attention == "lipm_mhsa":
+            patch_token = self._lipm_mhsa_patch_tokens(
+                segment_tensor,
                 segment_valid,
-            ],
-            dim=1,
-        )
-        seq_len = x_all.size(1)
-
-        q = self.q_proj(x_all)
-        k = self.k_proj(x_all)
-        v = self.v_proj(x_all)
-        q = q.view(num_segments, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
-        k = k.view(num_segments, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
-        v = v.view(num_segments, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
-        q = self._apply_irregular_rope(q, t_all)
-        k = self._apply_irregular_rope(k, t_all)
-
-        scores = torch.matmul(q, k.transpose(-2, -1)) / math.sqrt(float(self.head_dim))
-        key_mask = valid_all.unsqueeze(1).unsqueeze(2)
-        query_mask = valid_all.unsqueeze(1).unsqueeze(-1)
-        scores = scores.masked_fill(~key_mask, torch.finfo(scores.dtype).min)
-        attn = torch.softmax(scores, dim=-1)
-        attn = self.attn_drop(attn)
-        attn = attn * query_mask.to(dtype=attn.dtype)
-        attended = torch.matmul(attn, v)
-        attended = attended.transpose(1, 2).contiguous().view(
-            num_segments,
-            seq_len,
-            self.embed_dim,
-        )
-        patch_token = attended[:, 0, :]
+                time_values,
+            )
+        else:
+            patch_token = self._mha_patch_tokens(
+                segment_tensor,
+                segment_valid,
+                time_values,
+            )
         tokens = patch_token.view(batch_size, self.num_time_tokens, self.embed_dim)
 
         positions = torch.arange(

@@ -249,7 +249,7 @@ patch i:
 
 因此同一个 batch 内即使样本原始采样点数不同，只要 `window_seconds` 一致，都会被映射成相同数量的物理时间 patch token。
 
-### 3.2 patch 内 LiPM-style 点聚合
+### 3.2 patch 内点聚合
 
 每个 patch 内部先整理为点序列：
 
@@ -266,29 +266,43 @@ patch samples [C, segment_len]
 segment_tensor [segment_len, 1]
 ```
 
-patch 内 tokenizer 不再使用“数值投影 + 加性 sin/cos 时间编码 + query cross-attention”。
-当前实现更接近 LiPM 的 intra-patch operation：
+patch 内点聚合由 `--time_patch_attention` 控制，默认是 `lipm_mhsa`。
+`lipm_mhsa` 更接近 LiPM 的 intra-patch operation：
 
 ```text
 [emb_token, raw points]
 -> Q/K/V projection from raw scalar values
--> IrregularRoPE(Q, K, patch-local time)
+-> IrregularRoPE(Q, K, normalized patch-local time)
 -> masked full self-attention
 -> emb_token output as patch token
 ```
 
-其中 `emb_token` 是 patch 内的聚合 token。`time_values` 仍来自真实物理时间：
+其中 `emb_token` 是 patch 内的聚合 token。`time_values` 先由真实物理时间得到：
 
 ```text
-time_values = [0, dt, 2*dt, ...]
+local_time = [0, dt, 2*dt, ...]
+time_values = local_time / max(local_time)
 ```
 
 这个时间只通过 IrregularRoPE 作用到 Q/K，不拼接到 raw value，也不作用到 V。
-padding 位置的时间值可以为 0，但由 `segment_valid` 屏蔽。
+padding 位置的时间值可以为 0，但由 `segment_valid` 屏蔽。归一化只改变 RoPE/MHA
+看到的时间尺度，不改变 physical-time patch 的划分。
 
-### 3.3 patch 内聚合
+如果设置 `--time_patch_attention mha`，patch 内改用手写 learnable-query MHA：
 
-时域 patch 内使用 full self-attention，而不是 cross-attention pooling：
+```text
+segment_tensor + sincos(normalized time_values)
+-> learnable query attends to valid points
+-> patch token
+```
+
+这一路用于和标准 MHA 聚合做消融；后续 patch-level 位置编码和时域
+`TransformerEncoder` 不变。
+
+### 3.3 `lipm_mhsa` 聚合细节
+
+`lipm_mhsa` 模式下，时域 patch 内使用 full self-attention，而不是
+cross-attention pooling：
 
 ```text
 x_all     [num_segments, max_segment_len + 1, C]
@@ -700,6 +714,10 @@ concat feature [B, 2D]
 --time_patch_seconds
   控制时域 token 数 T。
   T = ceil(window_seconds / time_patch_seconds)。
+
+--time_patch_attention {lipm_mhsa,mha}
+  控制时域 patch 内点聚合。lipm_mhsa 使用 emb_token 自注意力和
+  IrregularRoPE；mha 使用手写 learnable-query multi-head attention。
 
 --freq_max_bins
   控制保留的非 DC FFT bin 数 F。

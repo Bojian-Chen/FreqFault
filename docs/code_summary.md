@@ -201,11 +201,10 @@ dt = window_seconds / valid_len
 ```text
 patch samples [segment_len, C]
 -> reshape channel samples to [B*C, 1, segment_len]
--> prepend patch emb_token
--> Q/K/V from raw scalar values
--> IrregularRoPE on Q/K using patch-local physical time
--> masked full self-attention over [emb_token, valid points]
--> take emb_token output
+-> normalize patch-local time values to about [0, 1]
+-> patch 内聚合:
+   --time_patch_attention lipm_mhsa : emb_token + IrregularRoPE Q/K + masked self-attention
+   --time_patch_attention mha       : manual learnable-query multi-head attention
 -> per-channel patch token [D]
 ```
 
@@ -555,6 +554,7 @@ UniFault only:
 
 time_only/timefreq:
   --time_patch_seconds
+  --time_patch_attention
   --time_transformer_layers
 
 freq_only/timefreq:
@@ -608,6 +608,7 @@ TPFFT：
 
 ```text
 --time_patch_seconds 0.005
+--time_patch_attention lipm_mhsa
 --freq_max_bins 600
 --freq_patch_size 16
 --freq_bin_dropout 0.05

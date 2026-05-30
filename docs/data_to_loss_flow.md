@@ -112,7 +112,7 @@ contrastive:
 time_x/time_mask
 -> masked time shift view
 -> ContinuousTimeTokenizer
-   -> LiPM-style patch 内 self-attention 聚合
+   -> patch 内 attention 聚合
 -> time encoder
 -> time_projector
 -> z1 [B, contrastive_projection_dim]
@@ -120,7 +120,7 @@ time_x/time_mask
 time_x/time_mask
 -> masked scale+jitter view
 -> ContinuousTimeTokenizer
-   -> LiPM-style patch 内 self-attention 聚合
+   -> patch 内 attention 聚合
 -> time encoder
 -> time_projector
 -> z2 [B, contrastive_projection_dim]
@@ -130,7 +130,7 @@ NTXentLoss(z1, z2)
 mae:
 time_x/time_mask
 -> ContinuousTimeTokenizer
-   -> LiPM-style patch 内 self-attention 聚合
+   -> patch 内 attention 聚合
 -> random mask fixed time patch tokens
 -> time_encoder visible tokens
 -> MAE decoder
@@ -142,7 +142,7 @@ time_x/time_mask
 ```text
 time_x/time_mask
 -> ContinuousTimeTokenizer
-   -> LiPM-style patch 内 self-attention 聚合
+   -> patch 内 attention 聚合
 -> time encoder
 -> time_feature [B, D]
 -> single-branch classifier
@@ -289,7 +289,7 @@ x [C, L]
 contrastive only:
 time_x/time_mask
 -> ContinuousTimeTokenizer
-   -> LiPM-style patch 内 self-attention 聚合
+   -> patch 内 attention 聚合
 -> time encoder
 -> time_feature [B, D]
 -> time_projector

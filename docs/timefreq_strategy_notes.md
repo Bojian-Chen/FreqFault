@@ -54,11 +54,12 @@ dt = window_seconds / valid_len
 然后把有效序列划成固定数量的物理时间 patch。这样不同采样率或不同原始长度的样本，
 只要代表同样的物理窗口长度，就会被映射到相同数量的 token。
 
-每个 patch 内部的处理策略：
+默认的 `lipm_mhsa` patch 内部处理策略：
 
 1. 在原始点序列前拼接一个 patch 内 `emb_token`。
 2. 只用原始数值序列生成 Q/K/V；时间不拼到数值里，也不做加性位置编码。
-3. 用 patch 内真实 local time 对 Q/K 施加 IrregularRoPE。
+3. 将 patch 内真实 local time 按本 patch 有效时间范围归一化到约 `[0, 1]`，
+   再对 Q/K 施加 IrregularRoPE。
 4. 在 `[emb_token, valid points]` 上做 masked full self-attention。
 5. 取第 0 个位置，也就是 `emb_token` 的输出作为 patch token。
 
@@ -67,10 +68,14 @@ dt = window_seconds / valid_len
 ```text
 [emb_token, raw points]
 -> Q/K/V from raw scalar values
--> IrregularRoPE(Q, K, local time)
+-> IrregularRoPE(Q, K, normalized local time)
 -> masked self-attention
 -> emb_token output
 ```
+
+也可以设置 `--time_patch_attention mha` 做消融。该模式使用 learnable query
+通过手写 multi-head attention 直接聚合 patch 内 valid points，保留相同的物理时间
+patch 划分和后续 patch-level Transformer。
 
 得到 `T` 个时域 token 后，再加 patch 序列位置编码，进入时域 Transformer，
 最后对固定数量的 `T` 个 token 做 mean pooling 得到：
@@ -324,6 +329,7 @@ classifier(feature)
 可选的参数消融：
 
 - `time_patch_seconds`：控制物理时间 token 粒度。
+- `time_patch_attention`：`lipm_mhsa` vs `mha`。
 - `freq_tokenizer`：`global_fft` vs `patch_fft` vs `fft_patch_conv`。
 - `patch_fft_window`：`rect` vs `hann`。
 - `patch_fft_log_magnitude`：兼容旧配置；当前 FFT magnitude 固定做 `/ length + log1p`。

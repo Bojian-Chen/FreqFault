@@ -564,6 +564,9 @@ def make_run_dirs(args, pretrain_data_ids, finetune_data_ids):
     detail_tags = []
     if args.model_arch in ["time_only", "timefreq"]:
         detail_tags.append("tp%s" % safe_tag("%g" % args.time_patch_seconds))
+        detail_tags.append(
+            "ta%s" % safe_tag(getattr(args, "time_patch_attention", "lipm_mhsa"))
+        )
     if args.model_arch in ["freq_only", "timefreq"]:
         detail_tags.append("fb%d" % args.freq_max_bins)
     if args.model_arch == "unifault":
@@ -649,8 +652,12 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
     if args.model_arch in ["time_only", "freq_only", "timefreq", "stft_vit"]:
         if args.model_arch in ["time_only", "timefreq"]:
             print(
-                "  Time branch: time_patch_seconds=%.6f layers=%d"
-                % (args.time_patch_seconds, args.time_transformer_layers)
+                "  Time branch: time_patch_seconds=%.6f attention=%s layers=%d"
+                % (
+                    args.time_patch_seconds,
+                    getattr(args, "time_patch_attention", "lipm_mhsa"),
+                    args.time_transformer_layers,
+                )
             )
         if args.model_arch in ["freq_only", "timefreq"]:
             print(

@@ -24,10 +24,20 @@ def add_time_frequency_arguments(parser):
     group.add_argument(
         "--time_patch_seconds",
         type=float,
-        default=0.025,
+        default=0.00625,
         help=(
             "time_only/timefreq: physical duration of each time-domain token "
             "before patch-internal aggregation."
+        ),
+    )
+    group.add_argument(
+        "--time_patch_attention",
+        choices=["lipm_mhsa", "mha"],
+        default="mha",
+        help=(
+            "time_only/timefreq: intra-patch attention used to aggregate raw "
+            "time points. lipm_mhsa uses emb_token self-attention with "
+            "IrregularRoPE; mha uses manual learnable-query multi-head attention."
         ),
     )
     group.add_argument(
@@ -39,7 +49,7 @@ def add_time_frequency_arguments(parser):
     group.add_argument(
         "--freq_tokenizer",
         choices=["global_fft", "patch_fft", "fft_patch_conv"],
-        default="global_fft",
+        default="fft_patch_conv",
         help=(
             "freq_only/timefreq: frequency tokenizer mode. global_fft keeps the "
             "existing one-global-FFT-bin-per-token path; patch_fft builds "
