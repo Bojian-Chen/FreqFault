@@ -47,8 +47,8 @@ class ContinuousTimeTokenizer(nn.Module):
             1,
             int(math.ceil(self.window_seconds / self.time_patch_seconds - 1e-9)),
         )
-        self.emb_token = nn.Parameter(torch.zeros(1, 1, self.num_channels))
         if self.time_patch_attention == "lipm_mhsa":
+            self.emb_token = nn.Parameter(torch.zeros(1, 1, self.num_channels))
             self.q_proj = nn.Linear(self.num_channels, self.embed_dim, bias=False)
             self.k_proj = nn.Linear(self.num_channels, self.embed_dim, bias=False)
             self.v_proj = nn.Linear(self.num_channels, self.embed_dim, bias=False)
