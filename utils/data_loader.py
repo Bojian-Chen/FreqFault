@@ -111,8 +111,9 @@ class FFTMagnitude:
 
 
 class TimeFrequencyPair:
-    def __init__(self, time_normalize=None):
+    def __init__(self, time_normalize=None, freq_normalize=None):
         self.time_normalize = time_normalize
+        self.freq_normalize = freq_normalize
         self.fft = FFTMagnitude()
 
     def __call__(self, x):
@@ -120,26 +121,13 @@ class TimeFrequencyPair:
         if self.time_normalize is not None:
             time_x = self.time_normalize(time_x)
 
-        freq_x = self.fft(time_x)
+        freq_x = self.fft(x)
+        if self.freq_normalize is not None:
+            freq_x = self.freq_normalize(freq_x)
 
         return {
             "time_x": time_x.contiguous(),
             "freq_x": freq_x.contiguous(),
-        }
-
-
-class TimeFrequencySourcePair:
-    def __init__(self, time_normalize=None):
-        self.time_normalize = time_normalize
-
-    def __call__(self, x):
-        time_x = x
-        if self.time_normalize is not None:
-            time_x = self.time_normalize(time_x)
-
-        return {
-            "time_x": time_x.contiguous(),
-            "fft_source_x": time_x.contiguous(),
         }
 
 
@@ -371,13 +359,15 @@ def _build_normalizer(data_normalize, dataset_stats=None):
 
 
 def build_transform(data_normalize="none", augment_methods=None,
+                    time_data_normalize=None, freq_data_normalize=None,
                     jitter_std=0.01, scale_std=0.1, shift_ratio=0.05,
                     augment_probability=0.5, target_seq_len=0,
                     dataset_stats=None, input_domain="time",
                     window_seconds=0.1, stft_window_seconds=0.01,
                     stft_stride_seconds=0.005,
-                    stft_band_edges_hz="0,1000,2000,4000,8000,12000",
-                    fft_device="cpu"):
+                    stft_band_edges_hz="0,1000,2000,4000,8000,12000"):
+    time_data_normalize = data_normalize if time_data_normalize is None else time_data_normalize
+    freq_data_normalize = data_normalize if freq_data_normalize is None else freq_data_normalize
     transforms = [ToChannelFirst()]
     methods = list(augment_methods or [])
     if methods:
@@ -400,22 +390,18 @@ def build_transform(data_normalize="none", augment_methods=None,
 
     if input_domain == "timefreq":
         time_stats = dataset_stats.get("time") if isinstance(dataset_stats, dict) else dataset_stats
-        if fft_device == "gpu":
-            transforms.append(TimeFrequencySourcePair(
-                time_normalize=_build_normalizer(data_normalize, time_stats),
-            ))
-            return ComposeTransforms(transforms)
+        freq_stats = dataset_stats.get("freq") if isinstance(dataset_stats, dict) else dataset_stats
         transforms.append(TimeFrequencyPair(
-            time_normalize=_build_normalizer(data_normalize, time_stats),
+            time_normalize=_build_normalizer(time_data_normalize, time_stats),
+            freq_normalize=_build_normalizer(freq_data_normalize, freq_stats),
         ))
         return ComposeTransforms(transforms)
 
     if input_domain == "fft_mag":
-        normalizer = _build_normalizer(data_normalize, dataset_stats)
+        transforms.append(FFTMagnitude())
+        normalizer = _build_normalizer(freq_data_normalize, dataset_stats)
         if normalizer is not None:
             transforms.append(normalizer)
-        if fft_device != "gpu":
-            transforms.append(FFTMagnitude())
         return ComposeTransforms(transforms)
     elif input_domain == "time":
         transforms.append(ResampleLength(target_seq_len))
@@ -426,7 +412,7 @@ def build_transform(data_normalize="none", augment_methods=None,
     else:
         raise ValueError("Unsupported input_domain: %s" % input_domain)
 
-    normalizer = _build_normalizer(data_normalize, dataset_stats)
+    normalizer = _build_normalizer(time_data_normalize, dataset_stats)
     if normalizer is not None:
         transforms.append(normalizer)
 
@@ -630,25 +616,59 @@ def _compute_stats_for_transform(data_paths, data_normalize, transform):
     return {"min": min_x, "max": max_x}
 
 
+def _uses_train_stats(data_normalize):
+    return data_normalize in ["train_zscore", "train_minmax"]
+
+
+def _frequency_stats_transform():
+    return ComposeTransforms([ToChannelFirst(), FFTMagnitude()])
+
+
 def compute_dataset_stats(data_paths, data_normalize="none", target_seq_len=0,
-                          input_domain="time"):
-    if data_normalize not in ["train_zscore", "train_minmax"]:
+                          input_domain="time", time_data_normalize=None,
+                          freq_data_normalize=None):
+    time_data_normalize = data_normalize if time_data_normalize is None else time_data_normalize
+    freq_data_normalize = data_normalize if freq_data_normalize is None else freq_data_normalize
+
+    if input_domain == "timefreq":
+        stats = {}
+        if _uses_train_stats(time_data_normalize):
+            stats["time"] = _compute_stats_for_transform(
+                data_paths,
+                time_data_normalize,
+                ToChannelFirst(),
+            )
+        if _uses_train_stats(freq_data_normalize):
+            stats["freq"] = _compute_stats_for_transform(
+                data_paths,
+                freq_data_normalize,
+                _frequency_stats_transform(),
+            )
+        return stats if stats else None
+
+    effective_normalize = data_normalize
+    if input_domain in ["time", "time_masked"]:
+        effective_normalize = time_data_normalize
+    elif input_domain == "fft_mag":
+        effective_normalize = freq_data_normalize
+
+    if not _uses_train_stats(effective_normalize):
         return None
     if len(data_paths) == 0:
         raise ValueError("data_paths is empty")
 
-    if input_domain in ["fft_mag", "timefreq"]:
+    if input_domain == "fft_mag":
         return _compute_stats_for_transform(
             data_paths,
-            data_normalize,
-            ToChannelFirst(),
+            effective_normalize,
+            _frequency_stats_transform(),
         )
 
     base_transform = build_base_transform(
         target_seq_len=target_seq_len,
         input_domain=input_domain,
     )
-    return _compute_stats_for_transform(data_paths, data_normalize, base_transform)
+    return _compute_stats_for_transform(data_paths, effective_normalize, base_transform)
 
 
 class H5Dataset(Dataset):
@@ -1137,200 +1157,6 @@ def pad_timefreq_collate(batch, max_freq_bins=600, flatten_channels=False):
         "raw_len": torch.stack(raw_lengths, dim=0),
         "y": y,
     }
-
-
-def pad_gpu_frequency_collate(batch, max_freq_bins=600, data_normalize="none",
-                              dataset_stats=None, flatten_channels=False):
-    collated = pad_time_collate(batch, flatten_channels=flatten_channels)
-    collated["fft_max_freq_bins"] = int(max_freq_bins)
-    return collated
-
-
-def pad_gpu_timefreq_collate(batch, max_freq_bins=600, data_normalize="none",
-                             dataset_stats=None, flatten_channels=False):
-    xs = [item[0] for item in batch]
-    ys = [item[1] for item in batch]
-
-    max_time_len = max(int(x["time_x"].shape[-1]) for x in xs)
-    max_source_len = max(int(x["fft_source_x"].shape[-1]) for x in xs)
-    padded_time_xs = []
-    padded_source_xs = []
-    time_masks = []
-    source_masks = []
-    output_ys = []
-    raw_lengths = []
-
-    for item, x, y in zip(batch, xs, ys):
-        time_x = x["time_x"]
-        source_x = x["fft_source_x"]
-
-        valid_time_len = int(time_x.shape[-1])
-        raw_len = _raw_len_for_item(item, valid_time_len)
-
-        valid_source_len = int(source_x.shape[-1])
-        if flatten_channels:
-            num_channels = int(time_x.shape[0])
-            if int(source_x.shape[0]) != num_channels:
-                raise ValueError(
-                    "time_x/fft_source_x channel mismatch: %d vs %d"
-                    % (num_channels, int(source_x.shape[0]))
-                )
-            for channel_id in range(num_channels):
-                channel_time_x = time_x[channel_id:channel_id + 1]
-                if valid_time_len < max_time_len:
-                    channel_time_x = F.pad(
-                        channel_time_x,
-                        (0, max_time_len - valid_time_len),
-                    )
-                padded_time_xs.append(channel_time_x)
-
-                time_mask = torch.zeros(max_time_len, dtype=torch.bool)
-                time_mask[:valid_time_len] = True
-                time_masks.append(time_mask)
-
-                channel_source_x = source_x[channel_id:channel_id + 1]
-                if valid_source_len < max_source_len:
-                    channel_source_x = F.pad(
-                        channel_source_x,
-                        (0, max_source_len - valid_source_len),
-                    )
-                padded_source_xs.append(channel_source_x)
-
-                source_mask = torch.zeros(max_source_len, dtype=torch.bool)
-                source_mask[:valid_source_len] = True
-                source_masks.append(source_mask)
-                output_ys.append(y)
-                raw_lengths.append(torch.tensor(raw_len, dtype=torch.long))
-            continue
-
-        if valid_time_len < max_time_len:
-            time_x = F.pad(time_x, (0, max_time_len - valid_time_len))
-        padded_time_xs.append(time_x)
-
-        time_mask = torch.zeros(max_time_len, dtype=torch.bool)
-        time_mask[:valid_time_len] = True
-        time_masks.append(time_mask)
-
-        if valid_source_len < max_source_len:
-            source_x = F.pad(source_x, (0, max_source_len - valid_source_len))
-        padded_source_xs.append(source_x)
-
-        source_mask = torch.zeros(max_source_len, dtype=torch.bool)
-        source_mask[:valid_source_len] = True
-        source_masks.append(source_mask)
-        output_ys.append(y)
-        raw_lengths.append(torch.tensor(raw_len, dtype=torch.long))
-
-    y0 = output_ys[0]
-    if torch.is_tensor(y0):
-        y = torch.stack(output_ys, dim=0)
-    else:
-        y = torch.as_tensor(output_ys)
-
-    return {
-        "time_x": torch.stack(padded_time_xs, dim=0),
-        "time_mask": torch.stack(time_masks, dim=0),
-        "fft_source_x": torch.stack(padded_source_xs, dim=0),
-        "fft_source_mask": torch.stack(source_masks, dim=0),
-        "fft_max_freq_bins": int(max_freq_bins),
-        "raw_len": torch.stack(raw_lengths, dim=0),
-        "y": y,
-    }
-
-
-def _gpu_fft_to_frequency(time_x, time_mask, max_freq_bins):
-    if time_x.ndim != 3:
-        raise ValueError("GPU FFT expects input shape [B, C, L], got %s" % (tuple(time_x.shape),))
-
-    batch_size, num_channels, seq_len = time_x.shape
-    if time_mask is None:
-        valid_lengths = torch.full(
-            (batch_size,),
-            seq_len,
-            device=time_x.device,
-            dtype=torch.long,
-        )
-    else:
-        valid_lengths = time_mask.to(device=time_x.device, dtype=torch.bool).sum(dim=1)
-        valid_lengths = valid_lengths.to(dtype=torch.long).clamp_min(1)
-
-    max_freq_bins = int(max_freq_bins)
-    if max_freq_bins > 0:
-        freq_output_len = max_freq_bins
-    else:
-        freq_output_len = int(
-            torch.div(valid_lengths, 2, rounding_mode="floor").max().item()
-        )
-
-    freq_x = time_x.new_zeros(batch_size, num_channels, freq_output_len)
-    freq_mask = torch.zeros(
-        batch_size,
-        freq_output_len,
-        device=time_x.device,
-        dtype=torch.bool,
-    )
-
-    if freq_output_len <= 0:
-        return freq_x.contiguous(), freq_mask
-
-    for valid_len_tensor in torch.unique(valid_lengths):
-        valid_len = int(valid_len_tensor.item())
-        indices = torch.nonzero(valid_lengths == valid_len_tensor, as_tuple=False).flatten()
-        source = time_x.index_select(0, indices)[..., :valid_len]
-        spec = torch.fft.rfft(source.float(), dim=-1).abs() / float(valid_len)
-        if spec.size(-1) > 0:
-            spec = spec[..., 1:]
-        copy_len = min(int(spec.size(-1)), freq_output_len)
-        if copy_len > 0:
-            freq_x[indices, :, :copy_len] = spec[..., :copy_len].to(dtype=freq_x.dtype)
-            freq_mask[indices, :copy_len] = True
-
-    return freq_x.contiguous(), freq_mask
-
-
-def apply_gpu_fft_batch(batch, args):
-    if getattr(args, "fft_device", "cpu") != "gpu":
-        return batch
-    if not isinstance(batch, dict):
-        return batch
-    if "freq_x" in batch:
-        return batch
-
-    max_freq_bins = batch.pop("fft_max_freq_bins", getattr(args, "freq_max_bins", 0))
-    batch.pop("fft_normalize", None)
-    batch.pop("fft_stats", None)
-
-    if getattr(args, "input_domain", "") == "fft_mag":
-        time_x = batch["time_x"]
-        time_mask = batch.get("time_mask")
-        freq_x, freq_mask = _gpu_fft_to_frequency(
-            time_x,
-            time_mask,
-            max_freq_bins,
-        )
-        output = {
-            "freq_x": freq_x,
-            "freq_mask": freq_mask,
-        }
-        if "y" in batch:
-            output["y"] = batch["y"]
-        if "raw_len" in batch:
-            output["raw_len"] = batch["raw_len"]
-        return output
-
-    if getattr(args, "input_domain", "") == "timefreq" and "fft_source_x" in batch:
-        source_x = batch.pop("fft_source_x")
-        source_mask = batch.pop("fft_source_mask", batch.get("time_mask"))
-        freq_x, freq_mask = _gpu_fft_to_frequency(
-            source_x,
-            source_mask,
-            max_freq_bins,
-        )
-        batch["freq_x"] = freq_x
-        batch["freq_mask"] = freq_mask
-        return batch
-
-    return batch
 
 
 def pad_stft_collate(batch, flatten_channels=False):

@@ -27,6 +27,13 @@ def run_core_lines(args):
         "pretrain_batch_size: %d" % args.pretrain_batch_size,
         "finetune_batch_size: %d" % args.finetune_batch_size,
         "eval_batch_size: %d" % int(getattr(args, "eval_batch_size", 0)),
+        "pretrain_lr: %.8g" % float(getattr(args, "lr", 0.0)),
+        "pretrain_weight_decay: %.8g" % float(getattr(args, "weight_decay", 0.0)),
+        "pretrain_lr_scheduler: %s" % getattr(args, "lr_scheduler", "none"),
+        "pretrain_warmup_ratio: %.8g" % float(getattr(args, "warmup_ratio", 0.0)),
+        "finetune_lr: %.8g" % float(getattr(args, "finetune_lr", 0.0)),
+        "finetune_weight_decay: %.8g"
+        % float(getattr(args, "finetune_weight_decay", 0.0)),
         "train_acc_patience_before_val: %d"
         % int(getattr(args, "train_acc_patience_before_val", 0)),
         "early_stopping_patience: %d"
@@ -47,7 +54,9 @@ def run_core_lines(args):
     if args.model_arch in ["freq_only", "timefreq"]:
         lines.append("freq_max_bins: %d" % args.freq_max_bins)
         lines.append("freq_transformer_layers: %d" % args.freq_transformer_layers)
-        lines.append("fft_device: %s" % getattr(args, "fft_device", "cpu"))
+        lines.append("freq_data_normalize: %s" % getattr(args, "freq_data_normalize", "inherit"))
+    if args.model_arch in ["time_only", "timefreq"]:
+        lines.append("time_data_normalize: %s" % getattr(args, "time_data_normalize", "inherit"))
     if args.model_arch == "stft_vit":
         lines.append("stft_window_seconds: %.8g" % args.stft_window_seconds)
         lines.append("stft_stride_seconds: %.8g" % args.stft_stride_seconds)

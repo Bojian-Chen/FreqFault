@@ -1,18 +1,35 @@
 def add_data_arguments(parser):
     group = parser.add_argument_group("data preprocessing and augmentation")
+    normalize_choices = [
+        "none",
+        "sample_zscore",
+        "sample_minmax",
+        "train_zscore",
+        "train_minmax",
+    ]
     group.add_argument(
         "--data_normalize",
-        choices=[
-            "none",
-            "sample_zscore",
-            "sample_minmax",
-            "train_zscore",
-            "train_minmax",
-        ],
+        choices=normalize_choices,
+        default="none",
+        help=(
+            "Default normalization mode. time/frequency branches can override "
+            "this with --time_data_normalize and --freq_data_normalize."
+        ),
+    )
+    group.add_argument(
+        "--time_data_normalize",
+        choices=["inherit"] + normalize_choices,
         default="sample_zscore",
         help=(
-            "Normalization mode: none, per-sample z-score, per-sample min-max, "
-            "train-set z-score, or train-set min-max."
+            "Time-branch normalization mode. inherit uses --data_normalize."
+        ),
+    )
+    group.add_argument(
+        "--freq_data_normalize",
+        choices=["inherit"] + normalize_choices,
+        default="minmax",
+        help=(
+            "Frequency-branch normalization mode. inherit uses --data_normalize."
         ),
     )
     group.add_argument(

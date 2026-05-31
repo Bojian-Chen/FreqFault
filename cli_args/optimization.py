@@ -13,8 +13,30 @@ def add_optimization_arguments(parser):
     )
     group.add_argument("--pretrain_epochs", type=int, default=5)
     group.add_argument("--finetune_epochs", type=int, default=200)
-    group.add_argument("--lr", type=float, default=1e-3)
-    group.add_argument("--weight_decay", type=float, default=1e-5)
+    group.add_argument(
+        "--lr",
+        type=float,
+        default=1e-3,
+        help="Pretraining learning rate.",
+    )
+    group.add_argument(
+        "--weight_decay",
+        type=float,
+        default=1e-5,
+        help="Pretraining weight decay.",
+    )
+    group.add_argument(
+        "--finetune_lr",
+        type=float,
+        default=1e-2,
+        help="Fine-tuning learning rate.",
+    )
+    group.add_argument(
+        "--finetune_weight_decay",
+        type=float,
+        default=1e-5,
+        help="Fine-tuning weight decay.",
+    )
     group.add_argument("--num_workers", type=int, default=4)
     group.add_argument(
         "--parquet_num_workers",
@@ -38,12 +60,13 @@ def add_optimization_arguments(parser):
         "--lr_scheduler",
         choices=["none", "cosine_warmup"],
         default="cosine_warmup",
+        help="Pretraining scheduler. Fine-tuning uses a fixed learning rate.",
     )
     group.add_argument(
         "--warmup_ratio",
         type=float,
         default=0.1,
-        help="Warmup ratio used by cosine warmup scheduler.",
+        help="Pretraining warmup ratio used by cosine warmup scheduler.",
     )
     group.add_argument(
         "--gradient_clip_val",
@@ -54,13 +77,13 @@ def add_optimization_arguments(parser):
     group.add_argument(
         "--early_stopping_patience",
         type=int,
-        default=5,
+        default=20,
         help="Fine-tuning early stopping patience in validation checks. Use 0 to disable.",
     )
     group.add_argument(
         "--train_acc_patience_before_val",
         type=int,
-        default=0,
+        default=5,
         help=(
             "Fine-tuning: run validation every epoch only after train accuracy has "
             "not improved for this many epochs. Use 0 to validate every epoch."

@@ -123,16 +123,6 @@ def add_time_frequency_arguments(parser):
         ),
     )
     group.add_argument(
-        "--fft_device",
-        choices=["cpu", "gpu"],
-        default="cpu",
-        help=(
-            "Where to compute FFT magnitude for freq_only/timefreq inputs. "
-            "cpu keeps the existing DataLoader transform path; gpu computes "
-            "batched FFT after moving each batch to the training device."
-        ),
-    )
-    group.add_argument(
         "--patch_fft_window",
         choices=["rect", "hann"],
         default="rect",

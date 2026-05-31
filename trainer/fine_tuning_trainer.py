@@ -8,7 +8,6 @@ from model.factory import build_model
 from utils.checkpoint import load_checkpoint
 from utils.checkpoint import load_matching_weights
 from utils.checkpoint import save_checkpoint
-from utils.data_loader import apply_gpu_fft_batch
 from utils.distributed import barrier
 from utils.distributed import base_model
 from utils.distributed import is_distributed
@@ -23,7 +22,6 @@ from utils.precision import make_grad_scaler
 from utils.precision import optimizer_step
 from utils.progress import iter_batches
 from utils.run_logging import run_core_lines
-from utils.scheduler import build_scheduler
 
 
 class _FinetuneDDPAdapter(nn.Module):
@@ -64,7 +62,6 @@ def _batch_to_xy(batch, device, args):
                     moved[key] = value.float().to(device)
                 else:
                     moved[key] = value.to(device)
-            moved = apply_gpu_fft_batch(moved, args)
             y = moved["y"]
             if y.ndim > 1:
                 y = y.argmax(dim=1)
@@ -95,12 +92,6 @@ def _macro_f1_from_confusion(confusion):
     return float(np.mean(f1_scores))
 
 
-def _effective_steps(loader, limit):
-    if limit > 0:
-        return min(len(loader), limit)
-    return len(loader)
-
-
 def _freeze_pretraining_projectors(model):
     frozen = 0
     for module_name in ["time_projector", "freq_projector", "stft_projector", "instance_head", "cluster_head"]:
@@ -115,7 +106,7 @@ def _freeze_pretraining_projectors(model):
 
 def _run_epoch(args, model, loader, device, phase, epoch=None,
                total_epochs=None, optimizer=None, scaler=None,
-               scheduler=None, trainable_parameters=None,
+               trainable_parameters=None,
                return_outputs=False):
     is_train = optimizer is not None
     model.train(is_train)
@@ -171,8 +162,6 @@ def _run_epoch(args, model, loader, device, phase, epoch=None,
                 parameters=trainable_parameters,
                 grad_clip_val=args.gradient_clip_val,
             )
-            if scheduler is not None:
-                scheduler.step()
         else:
             with torch.no_grad():
                 with autocast_context(args, device):
@@ -255,14 +244,8 @@ def train_finetuning(args, train_loader, val_loader, test_loader, device,
 
     optimizer = torch.optim.AdamW(
         model.parameters(),
-        lr=args.lr,
-        weight_decay=args.weight_decay,
-    )
-    scheduler = build_scheduler(
-        args,
-        optimizer,
-        steps_per_epoch=_effective_steps(train_loader, args.limit_train_batches),
-        num_epochs=args.finetune_epochs,
+        lr=float(args.finetune_lr),
+        weight_decay=float(args.finetune_weight_decay),
     )
     scaler = make_grad_scaler(args, device)
     trainable_parameters = [parameter for parameter in model.parameters() if parameter.requires_grad]
@@ -287,7 +270,6 @@ def train_finetuning(args, train_loader, val_loader, test_loader, device,
             total_epochs=args.finetune_epochs,
             optimizer=optimizer,
             scaler=scaler,
-            scheduler=scheduler,
             trainable_parameters=trainable_parameters,
         )
         if train_metrics["accuracy"] > best_train_acc:
@@ -360,7 +342,6 @@ def train_finetuning(args, train_loader, val_loader, test_loader, device,
                         best_path,
                         base_model(model),
                         optimizer=optimizer,
-                        scheduler=scheduler,
                         epoch=epoch,
                         metric=val_metrics["macro_f1"],
                         args=args,
@@ -398,7 +379,6 @@ def train_finetuning(args, train_loader, val_loader, test_loader, device,
                 best_path,
                 base_model(model),
                 optimizer=optimizer,
-                scheduler=scheduler,
                 epoch=args.finetune_epochs,
                 metric=best_f1,
                 args=args,

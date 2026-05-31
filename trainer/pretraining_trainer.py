@@ -7,7 +7,6 @@ import torch.nn as nn
 
 from model.factory import build_model
 from utils.checkpoint import save_checkpoint
-from utils.data_loader import apply_gpu_fft_batch
 from utils.distributed import barrier
 from utils.distributed import base_model
 from utils.distributed import is_distributed
@@ -110,7 +109,6 @@ def _batch_to_x(batch, device, args):
                     moved[key] = value.float().to(device)
                 else:
                     moved[key] = value.to(device)
-            moved = apply_gpu_fft_batch(moved, args)
             if getattr(args, "model_arch", "") in ["unifault", "TF-ProFM"]:
                 return moved["time_x"]
             return moved

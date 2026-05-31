@@ -13,8 +13,6 @@ from utils.data_loader import compute_dataset_stats
 from utils.data_loader import build_transform
 from utils.data_loader import dataset_entries
 from utils.data_loader import pad_frequency_collate
-from utils.data_loader import pad_gpu_frequency_collate
-from utils.data_loader import pad_gpu_timefreq_collate
 from utils.data_loader import pad_stft_collate
 from utils.data_loader import pad_time_collate
 from utils.data_loader import pad_timefreq_collate
@@ -342,11 +340,23 @@ def _stage_batch_size(args, require_targets, split="train"):
     return global_batch_size
 
 
+def _resolve_branch_normalize(args, name):
+    value = getattr(args, name, "inherit")
+    if value == "inherit":
+        return args.data_normalize
+    return value
+
+
 def build_dataloaders(args, device, data_dir, data_ids, require_targets):
     data_ids = _resolve_data_ids(data_dir, data_ids)
     dataloaders = {}
     target_transform = None if require_targets else DummyTarget()
     split_paths_map = {}
+    time_data_normalize = _resolve_branch_normalize(args, "time_data_normalize")
+    freq_data_normalize = _resolve_branch_normalize(args, "freq_data_normalize")
+    source_time_normalize = time_data_normalize
+    if args.model_arch == "freq_only" and args.input_domain == "time_masked":
+        source_time_normalize = freq_data_normalize
 
     for split in SPLIT_NAMES:
         split_paths_map[split] = _find_split_paths(
@@ -361,6 +371,8 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
     dataset_stats = compute_dataset_stats(
         split_paths_map.get("train", []),
         data_normalize=args.data_normalize,
+        time_data_normalize=source_time_normalize,
+        freq_data_normalize=freq_data_normalize,
         target_seq_len=_resample_target_len(args),
         input_domain=args.input_domain,
     )
@@ -390,6 +402,8 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
 
         transform = build_transform(
             data_normalize=args.data_normalize,
+            time_data_normalize=source_time_normalize,
+            freq_data_normalize=freq_data_normalize,
             augment_methods=(args.augment_methods if split == "train" else []),
             jitter_std=args.augment_jitter_std,
             scale_std=args.augment_scale_std,
@@ -402,44 +416,25 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
             stft_window_seconds=args.stft_window_seconds,
             stft_stride_seconds=args.stft_stride_seconds,
             stft_band_edges_hz=args.stft_band_edges_hz,
-            fft_device=args.fft_device,
         )
         flatten_pretrain_channels = not require_targets
         if args.input_domain == "fft_mag":
-            if args.fft_device == "gpu":
-                collate_fn = functools.partial(
-                    pad_gpu_frequency_collate,
-                    max_freq_bins=args.freq_max_bins,
-                    data_normalize=args.data_normalize,
-                    dataset_stats=dataset_stats,
-                    flatten_channels=flatten_pretrain_channels,
-                )
-            else:
-                collate_fn = functools.partial(
-                    pad_frequency_collate,
-                    max_freq_bins=args.freq_max_bins,
-                    flatten_channels=flatten_pretrain_channels,
-                )
+            collate_fn = functools.partial(
+                pad_frequency_collate,
+                max_freq_bins=args.freq_max_bins,
+                flatten_channels=flatten_pretrain_channels,
+            )
         elif args.input_domain == "time_masked":
             collate_fn = functools.partial(
                 pad_time_collate,
                 flatten_channels=flatten_pretrain_channels,
             )
         elif args.input_domain == "timefreq":
-            if args.fft_device == "gpu":
-                collate_fn = functools.partial(
-                    pad_gpu_timefreq_collate,
-                    max_freq_bins=args.freq_max_bins,
-                    data_normalize=args.data_normalize,
-                    dataset_stats=dataset_stats,
-                    flatten_channels=flatten_pretrain_channels,
-                )
-            else:
-                collate_fn = functools.partial(
-                    pad_timefreq_collate,
-                    max_freq_bins=args.freq_max_bins,
-                    flatten_channels=flatten_pretrain_channels,
-                )
+            collate_fn = functools.partial(
+                pad_timefreq_collate,
+                max_freq_bins=args.freq_max_bins,
+                flatten_channels=flatten_pretrain_channels,
+            )
         elif args.input_domain == "stft":
             collate_fn = functools.partial(
                 pad_stft_collate,
@@ -675,12 +670,11 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
             )
         if args.model_arch in ["freq_only", "timefreq"]:
             print(
-                "  Frequency branch: tokenizer=%s layers=%d drop_dc=True freq_max_bins=%d fft_device=%s freq_position_encoding=%s"
+                "  Frequency branch: tokenizer=%s layers=%d drop_dc=True freq_max_bins=%d freq_position_encoding=%s"
                 % (
                     getattr(args, "freq_tokenizer", "global_fft"),
                     args.freq_transformer_layers,
                     args.freq_max_bins,
-                    getattr(args, "fft_device", "cpu"),
                     getattr(args, "freq_position_encoding", "additive_log_sincos"),
                 )
             )
@@ -739,9 +733,11 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
             )
         )
     print(
-        "  Data transform: data_normalize=%s augment_methods=%s"
+        "  Data transform: data_normalize=%s time_data_normalize=%s freq_data_normalize=%s augment_methods=%s"
         % (
             args.data_normalize,
+            _resolve_branch_normalize(args, "time_data_normalize"),
+            _resolve_branch_normalize(args, "freq_data_normalize"),
             ",".join(args.augment_methods) if args.augment_methods else "none",
         )
     )
@@ -755,8 +751,17 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
         )
     )
     print(
-        "  Optim: scheduler=%s warmup_ratio=%.2f grad_clip=%.2f"
-        % (args.lr_scheduler, args.warmup_ratio, args.gradient_clip_val)
+        "  Optim: pretrain_lr=%.4g pretrain_weight_decay=%.4g scheduler=%s warmup_ratio=%.2f "
+        "finetune_lr=%.4g finetune_weight_decay=%.4g grad_clip=%.2f"
+        % (
+            args.lr,
+            args.weight_decay,
+            args.lr_scheduler,
+            args.warmup_ratio,
+            args.finetune_lr,
+            args.finetune_weight_decay,
+            args.gradient_clip_val,
+        )
     )
     if role == "Fine-tuning":
         init_text = init_checkpoint if init_checkpoint else "random initialization"
