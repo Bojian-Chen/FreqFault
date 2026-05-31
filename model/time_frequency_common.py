@@ -122,7 +122,6 @@ class HarmonicPoPEEncoderLayer(nn.Module):
         self.k_proj = nn.Linear(self.embed_dim, self.embed_dim, bias=False)
         self.v_proj = nn.Linear(self.embed_dim, self.embed_dim, bias=False)
         self.out_proj = nn.Linear(self.embed_dim, self.embed_dim, bias=False)
-        self.distance_log_slope = nn.Parameter(torch.zeros(self.num_heads))
         self.harmonic_weight = nn.Parameter(
             torch.zeros(self.num_heads, len(harmonic_ratios))
         )
@@ -146,16 +145,7 @@ class HarmonicPoPEEncoderLayer(nn.Module):
         return log_freqs, norm_log_freqs, rope_positions
 
     def _pope_bias(self, seq_len, device, dtype):
-        log_freqs, norm_log_freqs, _ = self._frequency_coordinates(seq_len, device, dtype)
-        distance = (norm_log_freqs[:, None] - norm_log_freqs[None, :]).abs()
-        distance_bias = -F.softplus(self.distance_log_slope).to(dtype=dtype)
-        distance_bias = distance_bias.view(1, self.num_heads, 1, 1) * distance.view(
-            1,
-            1,
-            seq_len,
-            seq_len,
-        )
-
+        log_freqs, _, _ = self._frequency_coordinates(seq_len, device, dtype)
         log_ratio = (log_freqs[:, None] - log_freqs[None, :]).abs()
         harmonic_delta = log_ratio.unsqueeze(-1) - self.harmonic_log_ratios.to(
             device=device,
@@ -169,7 +159,7 @@ class HarmonicPoPEEncoderLayer(nn.Module):
             harmonic_features,
             self.harmonic_weight.to(dtype=dtype),
         ).unsqueeze(0)
-        return distance_bias + harmonic_bias
+        return harmonic_bias
 
     def forward(self, x, token_mask=None):
         batch_size, seq_len, _ = x.shape
