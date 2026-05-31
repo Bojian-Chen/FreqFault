@@ -160,7 +160,7 @@ Transform/collate：
 x [C, L]
 -> optional train augmentation
 -> normalization
--> FFTMagnitude = log1p(abs(rfft(x)) / L)
+-> FFTMagnitude = abs(rfft(x)) / L
 -> pad_frequency_collate
 -> drop 0Hz/DC bin
 -> keep first freq_max_bins non-DC bins
@@ -274,7 +274,7 @@ x [C, L]
 -> normalization
 -> TimeFrequencyPair
    -> time_x [C, L]
-   -> freq_x [C, F] = log1p(abs(rfft(time_x)) / L)
+   -> freq_x [C, F] = abs(rfft(time_x)) / L
 -> pad_timefreq_collate
    -> time_x [B, C, max_L]
    -> time_mask [B, max_L]
@@ -351,10 +351,10 @@ time_x/time_mask
 -> model-side FFT tokenizer
    patch_fft:
      split by physical-time patches
-     local log1p(abs(rFFT) / patch_len) magnitude
+     local abs(rFFT) / patch_len magnitude
      query attention over local frequency bins
    fft_patch_conv:
-     global log1p(abs(rFFT) / valid_len) magnitude
+     global abs(rFFT) / valid_len magnitude
      fixed-bin frequency patches
      Conv1d patch projection
 -> freq encoder

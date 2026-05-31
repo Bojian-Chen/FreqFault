@@ -117,8 +117,8 @@ x [C, L_i]
 
 ```text
 x [C, L]
--> log1p(torch.fft.rfft(x).abs() / L)
--> log-scaled magnitude spectrum [C, F_raw]
+-> torch.fft.rfft(x).abs() / L
+-> linear magnitude spectrum [C, F_raw]
 ```
 
 collate 阶段会删除第 0 个 bin，即 0Hz/DC 分量：
@@ -161,12 +161,12 @@ x [C, L_i]
 ```text
 patch_fft:
   time_x/time_mask
-  -> physical-time local log1p(abs(rFFT) / patch_len) patches
+  -> physical-time local abs(rFFT) / patch_len patches
   -> local frequency-bin query attention
 
 fft_patch_conv:
   time_x/time_mask
-  -> global log1p(abs(rFFT) / valid_len) magnitude
+  -> global abs(rFFT) / valid_len magnitude
   -> fixed-bin Conv1d frequency patches
 ```
 
@@ -177,7 +177,7 @@ fft_patch_conv:
 ```text
 x [C, L]
 -> time_x = normalize(x)
--> freq_x = log1p(abs(rfft(time_x)) / L)
+-> freq_x = abs(rfft(time_x)) / L
 -> pad_timefreq_collate
    -> time_x/time_mask
    -> 删除 freq_x 的 DC bin
@@ -438,7 +438,7 @@ freq_tokens [B*C, F, D]
 time_x [B*C, 1, L]
 time_mask [B*C, L]
 -> 按 physical-time patch 切成 T 段
--> 每个有效 patch 做 abs(rFFT) / patch_len 后 log1p
+-> 每个有效 patch 做 abs(rFFT) / patch_len
 -> drop DC
 -> batch 内按最长 local FFT bin 数动态 padding
 -> local frequency-bin tokens + log-frequency pos
@@ -735,7 +735,7 @@ concat feature [B, 2D]
 
 --patch_fft_log_magnitude / --no-patch_fft_log_magnitude
   deprecated compatibility flag。当前 FFT magnitude 固定先除以 FFT length，
-  再做 log1p。
+  不再做 log1p。
 
 --patch_fft_num_queries
   patch_fft only，控制每个 local spectrum 用几个 learnable query 聚合。
@@ -752,6 +752,6 @@ concat feature [B, 2D]
 
 --time_fft_recon_bins
   time_fft_recon only。控制从 time encoder pooled feature 重建的
-  log1p(abs(rFFT) / length) magnitude bin 数，包含 DC bin。默认 0 表示按训练集最大原始窗口长度推断完整
+  abs(rFFT) / length magnitude bin 数，包含 DC bin。默认 0 表示按训练集最大原始窗口长度推断完整
   rFFT 长度，短样本右侧 padding；设为正数时使用该固定长度对齐。loss 只在真实 bin 上计算。
 ```

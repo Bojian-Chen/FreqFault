@@ -125,7 +125,7 @@ timefreq + global_fft (`model/timefreq.py`):
   -> normalization
   -> TimeFrequencyPair
      -> time_x
-     -> freq_x = log1p(abs(rfft(time_x)) / L)
+     -> freq_x = abs(rfft(time_x)) / L
   -> pad_timefreq_collate
   -> drop DC bin
   -> keep first freq_max_bins non-DC bins
@@ -254,7 +254,7 @@ learnable query attention 聚合每个时间 patch 内的频率 bin token。
 
 ```text
 time_x/time_mask
--> log1p(abs(rFFT(valid time_x)) / valid_len)
+-> abs(rFFT(valid time_x)) / valid_len
 -> drop DC, keep first freq_max_bins non-DC bins
 -> pad to multiple of freq_patch_size
 -> concatenate [magnitude, log-frequency coordinate]
@@ -349,7 +349,7 @@ freq_only:
     time_x/time_mask -> FFTPatchConvTokenizer -> freq patch tokens
     -> random mask valid frequency patches
     -> freq_encoder visible tokens
-    -> MAE decoder reconstruct masked log-scaled FFT magnitude patches
+    -> MAE decoder reconstruct masked linear FFT magnitude patches
 
 stft_vit:
   stft_x/masks -> per-band STFT patches

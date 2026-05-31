@@ -102,7 +102,7 @@ fft_patch_conv
 这是最直接的频域基线：
 
 ```text
-x -> normalize(x) -> log1p(abs(rFFT(x)) / length) -> drop DC bin -> keep/pad freq_max_bins
+x -> normalize(x) -> abs(rFFT(x)) / length -> drop DC bin -> keep/pad freq_max_bins
 ```
 
 每个非 DC FFT bin 作为一个 token，幅值通过 `Linear(1 -> D)` 投影，再加入
@@ -124,7 +124,7 @@ log-frequency sin/cos 位置编码。
 `time_x/time_mask` 出发，对每个物理时间 patch 做局部 FFT：
 
 ```text
-time patch -> local rFFT -> drop DC -> optional log1p magnitude
+time patch -> local rFFT magnitude / patch length -> drop DC
 ```
 
 每个局部频率 bin 加入按 Hz 计算的 log-frequency 编码，然后用可学习 query attention
@@ -135,7 +135,7 @@ time patch -> local rFFT -> drop DC -> optional log1p magnitude
 ```text
 freq_tokenizer = patch_fft
 patch_fft_window = rect
-patch_fft_log_magnitude = true
+patch_fft_log_magnitude = deprecated no-op
 patch_fft_num_queries = 1
 ```
 
@@ -201,7 +201,7 @@ negative: other samples in batch
 另外，`time_only` 还支持 `time_fft_recon`：
 
 ```text
-time_feature -> reconstruction head -> log1p(abs(rFFT) / length) magnitude target
+time_feature -> reconstruction head -> abs(rFFT) / length magnitude target
 ```
 
 这个目标用于检查时域 encoder 的表征是否保留频域可恢复信息。
@@ -332,7 +332,7 @@ classifier(feature)
 - `time_patch_attention`：`lipm_mhsa` vs `mha`。
 - `freq_tokenizer`：`global_fft` vs `patch_fft` vs `fft_patch_conv`。
 - `patch_fft_window`：`rect` vs `hann`。
-- `patch_fft_log_magnitude`：兼容旧配置；当前 FFT magnitude 固定做 `/ length + log1p`。
+- `patch_fft_log_magnitude`：兼容旧配置；当前 FFT magnitude 固定做 `/ length`，不做 `log1p`。
 - `freq_max_bins`：频率上限。
 - `freq_patch_size`：`fft_patch_conv` 的频域 patch 大小。
 

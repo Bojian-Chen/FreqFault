@@ -107,7 +107,7 @@ class FFTMagnitude:
     def __call__(self, x):
         length = max(1, int(x.shape[-1]))
         spec = torch.fft.rfft(x.float(), dim=-1).abs() / float(length)
-        return torch.log1p(spec).contiguous()
+        return spec.contiguous()
 
 
 class TimeFrequencyPair:
@@ -1278,7 +1278,6 @@ def _gpu_fft_to_frequency(time_x, time_mask, max_freq_bins):
         indices = torch.nonzero(valid_lengths == valid_len_tensor, as_tuple=False).flatten()
         source = time_x.index_select(0, indices)[..., :valid_len]
         spec = torch.fft.rfft(source.float(), dim=-1).abs() / float(valid_len)
-        spec = torch.log1p(spec)
         if spec.size(-1) > 0:
             spec = spec[..., 1:]
         copy_len = min(int(spec.size(-1)), freq_output_len)

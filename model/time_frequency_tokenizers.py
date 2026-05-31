@@ -317,7 +317,6 @@ class PatchFFTTokenizer(nn.Module):
         self.window_seconds = float(args.window_seconds)
         self.time_patch_seconds = float(args.time_patch_seconds)
         self.patch_fft_window = getattr(args, "patch_fft_window", "rect")
-        self.log_magnitude = True
         self.num_queries = int(getattr(args, "patch_fft_num_queries", 1))
 
         if self.num_channels != 1:
@@ -416,7 +415,6 @@ class PatchFFTTokenizer(nn.Module):
                 spec = spec[1:]
                 if spec.numel() == 0:
                     continue
-                spec = torch.log1p(spec)
 
                 bin_indices = torch.arange(
                     1,
@@ -574,7 +572,6 @@ class FFTPatchConvTokenizer(nn.Module):
                 torch.fft.rfft(time_x[batch_id, 0, :valid_len].float(), dim=-1).abs()
                 / float(valid_len)
             )
-            spec = torch.log1p(spec)
             spec = spec[1:]
             copy_len = min(int(spec.numel()), freq_len)
             if copy_len <= 0:

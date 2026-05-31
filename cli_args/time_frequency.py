@@ -6,7 +6,7 @@ def add_time_frequency_arguments(parser):
     group.add_argument(
         "--time_frequency_embed_dim",
         type=int,
-        default=64,
+        default=128,
         help=(
             "time_only/freq_only/timefreq: override Transformer embedding "
             "dimension. Use 0 for the model-size default."
@@ -111,8 +111,8 @@ def add_time_frequency_arguments(parser):
         action=argparse.BooleanOptionalAction,
         default=True,
         help=(
-            "Deprecated compatibility flag. FFT magnitudes are always scaled by "
-            "their FFT length and transformed with log1p."
+            "Deprecated compatibility flag. FFT magnitudes are scaled by their "
+            "FFT length and left on the linear magnitude scale."
         ),
     )
     group.add_argument(

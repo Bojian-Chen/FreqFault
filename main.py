@@ -67,11 +67,11 @@ def build_parser():
         default=[
             "CWRU",
             "FEMTO",
-            # "XJTUSY",
-            # "KAIST1",
-            # "KAIST2",
-            # "KAIST3",
-            # "MFPT",
+            "XJTUSY",
+            "KAIST1",
+            "KAIST2",
+            "KAIST3",
+            "MFPT",
             "HITSM_SpectraQuest",
             "HITSM_self_built",
             # "HUST_Bearing",
@@ -89,7 +89,7 @@ def build_parser():
     parser.add_argument(
         "--finetune_data_ids",
         nargs="*",
-        default=["PU", "MCC5-THU-Motor", "MCC5-THU-Gearbox"],
+        default=["PU"],
         help="Dataset folders under finetune_data_dir. Empty means auto-detect all.",
     )
 

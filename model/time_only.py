@@ -56,7 +56,6 @@ def _fft_magnitude_targets(time_x, time_mask, output_bins):
             torch.fft.rfft(time_x[batch_id, 0, :valid_len].float(), dim=-1).abs()
             / float(valid_len)
         )
-        fft_mag = torch.log1p(fft_mag)
         copy_len = min(int(fft_mag.numel()), output_bins)
         if copy_len <= 0:
             continue
