@@ -240,7 +240,8 @@ freq_x [B, C, F]
 -> reshape channel samples to [B*C, 1, F]
 -> transpose [B*C, F, 1]
 -> Linear(1 -> D)
--> log-frequency sin/cos position encoding
+-> default: log-frequency sin/cos position encoding
+   or: harmonic_pope Q/K RoPE + harmonic-aware attention bias
 -> freq_encoder
 -> masked mean
 -> channel mean

@@ -47,19 +47,10 @@ class ContinuousTimeTokenizer(nn.Module):
             1,
             int(math.ceil(self.window_seconds / self.time_patch_seconds - 1e-9)),
         )
-        if self.time_patch_attention == "lipm_mhsa":
-            self.emb_token = nn.Parameter(torch.zeros(1, 1, self.num_channels))
-            self.q_proj = nn.Linear(self.num_channels, self.embed_dim, bias=False)
-            self.k_proj = nn.Linear(self.num_channels, self.embed_dim, bias=False)
-            self.v_proj = nn.Linear(self.num_channels, self.embed_dim, bias=False)
-        else:
-            self.point_proj = nn.Linear(self.num_channels, self.embed_dim)
-            self.attn_query = nn.Parameter(torch.zeros(1, 1, self.embed_dim))
-            self.mha_q_proj = nn.Linear(self.embed_dim, self.embed_dim, bias=False)
-            self.mha_k_proj = nn.Linear(self.embed_dim, self.embed_dim, bias=False)
-            self.mha_v_proj = nn.Linear(self.embed_dim, self.embed_dim, bias=False)
-            self.mha_out_proj = nn.Linear(self.embed_dim, self.embed_dim, bias=False)
-            self.patch_attention_norm = nn.LayerNorm(self.embed_dim)
+        self.emb_token = nn.Parameter(torch.zeros(1, 1, self.num_channels))
+        self.q_proj = nn.Linear(self.num_channels, self.embed_dim, bias=False)
+        self.k_proj = nn.Linear(self.num_channels, self.embed_dim, bias=False)
+        self.v_proj = nn.Linear(self.num_channels, self.embed_dim, bias=False)
         self.attn_drop = nn.Dropout(p=float(args.dropout))
         self.pos_drop = nn.Dropout(p=float(args.dropout))
 
@@ -137,34 +128,45 @@ class ContinuousTimeTokenizer(nn.Module):
         return attended[:, 0, :]
 
     def _mha_patch_tokens(self, segment_tensor, segment_valid, time_values):
-        point_features = self.point_proj(segment_tensor)
-        time_encoding = _sincos_from_values(
-            time_values,
-            self.embed_dim,
-        ).view(segment_tensor.size(0), segment_tensor.size(1), self.embed_dim)
-        point_features = point_features + time_encoding
-        num_segments, seq_len, _ = point_features.shape
-        query = self.attn_query.expand(segment_tensor.size(0), -1, -1)
-        q = self.mha_q_proj(query)
-        k = self.mha_k_proj(point_features)
-        v = self.mha_v_proj(point_features)
-        q = q.view(num_segments, 1, self.num_heads, self.head_dim).transpose(1, 2)
+        del time_values
+        num_segments = segment_tensor.size(0)
+        emb = self.emb_token.expand(num_segments, 1, self.num_channels)
+        x_all = torch.cat([emb.to(dtype=segment_tensor.dtype), segment_tensor], dim=1)
+        valid_all = torch.cat(
+            [
+                torch.ones(
+                    num_segments,
+                    1,
+                    device=segment_tensor.device,
+                    dtype=torch.bool,
+                ),
+                segment_valid,
+            ],
+            dim=1,
+        )
+        seq_len = x_all.size(1)
+
+        q = self.q_proj(x_all)
+        k = self.k_proj(x_all)
+        v = self.v_proj(x_all)
+        q = q.view(num_segments, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
         k = k.view(num_segments, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
         v = v.view(num_segments, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
 
         scores = torch.matmul(q, k.transpose(-2, -1)) / math.sqrt(float(self.head_dim))
-        key_mask = segment_valid.unsqueeze(1).unsqueeze(2)
+        key_mask = valid_all.unsqueeze(1).unsqueeze(2)
+        query_mask = valid_all.unsqueeze(1).unsqueeze(-1)
         scores = scores.masked_fill(~key_mask, torch.finfo(scores.dtype).min)
         attn = torch.softmax(scores, dim=-1)
         attn = self.attn_drop(attn)
-        token_values = torch.matmul(attn, v)
-        token_values = token_values.transpose(1, 2).contiguous().view(
+        attn = attn * query_mask.to(dtype=attn.dtype)
+        attended = torch.matmul(attn, v)
+        attended = attended.transpose(1, 2).contiguous().view(
             num_segments,
-            1,
+            seq_len,
             self.embed_dim,
         )
-        token_values = self.mha_out_proj(token_values)
-        return self.patch_attention_norm(token_values.squeeze(1))
+        return attended[:, 0, :]
 
     def _window_plan(self, valid_lengths):
         plans = []
@@ -263,16 +265,30 @@ class ContinuousTimeTokenizer(nn.Module):
 
 
 class FrequencyBinTokenizer(nn.Module):
-    """One FFT bin per token with log-frequency sin/cos position encoding."""
+    """One FFT bin per token for the global FFT frequency branch."""
 
     def __init__(self, args):
         super().__init__()
         self.num_channels = int(args.num_channels)
         self.embed_dim = int(args.embed_dim)
         self.window_seconds = float(args.window_seconds)
+        self.position_encoding = getattr(
+            args,
+            "freq_position_encoding",
+            "additive_log_sincos",
+        )
         if self.window_seconds <= 0:
             raise ValueError("window_seconds must be > 0")
-        self.bin_proj = nn.Linear(self.num_channels, self.embed_dim)
+        if self.position_encoding not in [
+            "additive_log_sincos",
+            "none",
+            "harmonic_pope",
+        ]:
+            raise ValueError(
+                "freq_position_encoding must be additive_log_sincos, none, "
+                "or harmonic_pope"
+            )
+        self.bin_proj = nn.Linear(self.num_channels, self.embed_dim, bias=False)
         self.pos_drop = nn.Dropout(p=float(args.dropout))
 
     def forward(self, x, freq_mask=None):
@@ -296,12 +312,14 @@ class FrequencyBinTokenizer(nn.Module):
             freq_mask = freq_mask.to(device=x.device, dtype=torch.bool)
 
         tokens = self.bin_proj(x.transpose(1, 2))
-        freqs = torch.arange(1, freq_len + 1, device=x.device, dtype=tokens.dtype)
-        freqs = freqs / self.window_seconds
-        max_freq = freqs.max().clamp_min(1.0)
-        values = torch.log1p(freqs) / torch.log1p(max_freq)
-        values = values * max(1, freq_len - 1)
-        tokens = tokens + _sincos_from_values(values, self.embed_dim).unsqueeze(0)
+        if self.position_encoding == "additive_log_sincos":
+            freqs = torch.arange(1, freq_len + 1, device=x.device, dtype=tokens.dtype)
+            freqs = freqs / self.window_seconds
+            log_freqs = torch.log(freqs.clamp_min(1e-12))
+            denom = (log_freqs[-1] - log_freqs[0]).clamp_min(1e-6)
+            values = (log_freqs - log_freqs[0]) / denom
+            values = values * max(1, freq_len - 1)
+            tokens = tokens + _sincos_from_values(values, self.embed_dim).unsqueeze(0)
         tokens = self.pos_drop(tokens)
         tokens = tokens.masked_fill(~freq_mask.unsqueeze(-1), 0.0)
         return tokens, freq_mask

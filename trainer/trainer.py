@@ -114,6 +114,15 @@ def configure_model_arch(args):
     if freq_tokenizer == "fft_patch_conv":
         if int(getattr(args, "freq_patch_size", 0)) <= 0:
             raise ValueError("freq_patch_size must be > 0 for fft_patch_conv")
+    if (
+        freq_tokenizer == "global_fft"
+        and getattr(args, "freq_position_encoding", "additive_log_sincos")
+        == "harmonic_pope"
+    ):
+        if float(getattr(args, "freq_pope_sigma", 0.08)) <= 0:
+            raise ValueError("freq_pope_sigma must be > 0")
+        if float(getattr(args, "freq_rope_base", 10000.0)) <= 1:
+            raise ValueError("freq_rope_base must be > 1")
     if args.model_arch == "time_only":
         args.input_domain = "time_masked"
         if args.time_patch_seconds <= 0:
@@ -569,6 +578,11 @@ def make_run_dirs(args, pretrain_data_ids, finetune_data_ids):
         )
     if args.model_arch in ["freq_only", "timefreq"]:
         detail_tags.append("fb%d" % args.freq_max_bins)
+        if getattr(args, "freq_tokenizer", "global_fft") == "global_fft":
+            detail_tags.append(
+                "fpos%s"
+                % safe_tag(getattr(args, "freq_position_encoding", "additive_log_sincos"))
+            )
     if args.model_arch == "unifault":
         detail_tags.append("len%d" % args.unifault_resample_len)
     if args.model_arch == "TF-ProFM":
@@ -661,14 +675,28 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
             )
         if args.model_arch in ["freq_only", "timefreq"]:
             print(
-                "  Frequency branch: tokenizer=%s layers=%d drop_dc=True freq_max_bins=%d fft_device=%s"
+                "  Frequency branch: tokenizer=%s layers=%d drop_dc=True freq_max_bins=%d fft_device=%s freq_position_encoding=%s"
                 % (
                     getattr(args, "freq_tokenizer", "global_fft"),
                     args.freq_transformer_layers,
                     args.freq_max_bins,
                     getattr(args, "fft_device", "cpu"),
+                    getattr(args, "freq_position_encoding", "additive_log_sincos"),
                 )
             )
+            if (
+                getattr(args, "freq_tokenizer", "global_fft") == "global_fft"
+                and getattr(args, "freq_position_encoding", "additive_log_sincos")
+                == "harmonic_pope"
+            ):
+                print(
+                    "  Harmonic PoPE: harmonics=%s sigma=%.4g rope_base=%.4g"
+                    % (
+                        getattr(args, "freq_pope_harmonics", "2,3,4,5"),
+                        float(getattr(args, "freq_pope_sigma", 0.08)),
+                        float(getattr(args, "freq_rope_base", 10000.0)),
+                    )
+                )
             if getattr(args, "freq_tokenizer", "global_fft") == "patch_fft":
                 print(
                     "  Patch FFT: window=%s log_magnitude=%s queries=%d"

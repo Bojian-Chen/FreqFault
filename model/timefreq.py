@@ -4,6 +4,7 @@ import torch.nn.functional as F
 
 from model.time_frequency_common import TimeFrequencyFeatureMixin
 from model.time_frequency_common import _flatten_channel_samples
+from model.time_frequency_common import _make_frequency_encoder
 from model.time_frequency_common import _make_dual_classifier
 from model.time_frequency_common import _make_projector
 from model.time_frequency_common import _make_transformer_encoder
@@ -43,11 +44,13 @@ class TimeFrequencyBackbone(nn.Module, TimeFrequencyFeatureMixin):
             time_layers,
             float(args.dropout),
         )
-        self.freq_encoder = _make_transformer_encoder(
+        self.freq_encoder = _make_frequency_encoder(
+            args,
             self.embed_dim,
             int(args.heads),
             freq_layers,
             float(args.dropout),
+            not self.use_model_fft,
         )
         self.time_projector = _make_projector(self.embed_dim, self.projection_dim)
         self.freq_projector = _make_projector(self.embed_dim, self.projection_dim)

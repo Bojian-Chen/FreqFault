@@ -4,9 +4,9 @@ import torch.nn.functional as F
 from model.time_frequency_common import TimeFrequencyFeatureMixin
 from model.time_frequency_common import _augment_spectrum
 from model.time_frequency_common import _flatten_channel_samples
+from model.time_frequency_common import _make_frequency_encoder
 from model.time_frequency_common import _make_projector
 from model.time_frequency_common import _make_single_classifier
-from model.time_frequency_common import _make_transformer_encoder
 from model.time_frequency_common import _masked_scale_jitter
 from model.time_frequency_common import _masked_time_shift
 from model.time_frequency_common import _mean_channel_features
@@ -40,11 +40,13 @@ class FrequencyOnlyBackbone(nn.Module, TimeFrequencyFeatureMixin):
         else:
             self.freq_tokenizer = FrequencyBinTokenizer(branch_args)
         freq_layers = int(getattr(args, "freq_transformer_layers", args.depth))
-        self.freq_encoder = _make_transformer_encoder(
+        self.freq_encoder = _make_frequency_encoder(
+            args,
             self.embed_dim,
             int(args.heads),
             freq_layers,
             float(args.dropout),
+            not self.use_model_fft,
         )
         self.freq_projector = _make_projector(self.embed_dim, self.projection_dim)
         self.head = _make_single_classifier(

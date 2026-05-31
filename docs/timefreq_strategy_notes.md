@@ -105,8 +105,10 @@ fft_patch_conv
 x -> normalize(x) -> abs(rFFT(x)) / length -> drop DC bin -> keep/pad freq_max_bins
 ```
 
-每个非 DC FFT bin 作为一个 token，幅值通过 `Linear(1 -> D)` 投影，再加入
-log-frequency sin/cos 位置编码。
+每个非 DC FFT bin 作为一个 token，幅值通过 `Linear(1 -> D)` 投影。默认配置会加入
+log-frequency sin/cos 位置编码；设置 `--freq_position_encoding harmonic_pope`
+时，频率坐标不再加到 token 上，而是在频域 Transformer 的 Q/K RoPE 和
+harmonic-aware pairwise attention bias 中进入 MHSA。
 
 优点：
 
@@ -334,6 +336,8 @@ classifier(feature)
 - `patch_fft_window`：`rect` vs `hann`。
 - `patch_fft_log_magnitude`：兼容旧配置；当前 FFT magnitude 固定做 `/ length`，不做 `log1p`。
 - `freq_max_bins`：频率上限。
+- `freq_position_encoding`：`global_fft` 的频率位置机制，支持 `additive_log_sincos`、`none`、`harmonic_pope`。
+- `freq_pope_harmonics`：`harmonic_pope` 的候选倍频比例，默认 `2,3,4,5`。
 - `freq_patch_size`：`fft_patch_conv` 的频域 patch 大小。
 
 ## 10. 当前思路变化记录

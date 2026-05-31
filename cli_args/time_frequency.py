@@ -49,7 +49,7 @@ def add_time_frequency_arguments(parser):
     group.add_argument(
         "--freq_tokenizer",
         choices=["global_fft", "patch_fft", "fft_patch_conv"],
-        default="fft_patch_conv",
+        default="global_fft",
         help=(
             "freq_only/timefreq: frequency tokenizer mode. global_fft keeps the "
             "existing one-global-FFT-bin-per-token path; patch_fft builds "
@@ -71,6 +71,38 @@ def add_time_frequency_arguments(parser):
         type=int,
         default=4,
         help="freq_only/timefreq: number of Transformer layers in the frequency branch.",
+    )
+    group.add_argument(
+        "--freq_position_encoding",
+        choices=["additive_log_sincos", "none", "harmonic_pope"],
+        default="harmonic_pope",
+        help=(
+            "global_fft only: frequency position handling. additive_log_sincos "
+            "adds the existing log-frequency sin/cos embedding to each bin "
+            "token; harmonic_pope moves frequency information into Transformer "
+            "attention through RoPE and harmonic-aware pairwise bias."
+        ),
+    )
+    group.add_argument(
+        "--freq_pope_harmonics",
+        type=str,
+        default="2,3,4,5",
+        help=(
+            "harmonic_pope only: comma-separated harmonic ratios used to build "
+            "pairwise log-frequency attention bias."
+        ),
+    )
+    group.add_argument(
+        "--freq_pope_sigma",
+        type=float,
+        default=0.08,
+        help="harmonic_pope only: width of harmonic matching in log-ratio space.",
+    )
+    group.add_argument(
+        "--freq_rope_base",
+        type=float,
+        default=1000.0,
+        help="harmonic_pope only: RoPE base for global FFT frequency attention.",
     )
     group.add_argument(
         "--freq_patch_size",

@@ -380,7 +380,7 @@ freq_x [B*C, 1, F]
 
 ### 4.2 log-frequency 位置编码
 
-频域 token 使用 log-frequency sin/cos 位置编码。代码中第 `k` 个保留 bin 的频率坐标近似为：
+默认 `global_fft` 频域 token 使用 log-frequency sin/cos 位置编码。代码中第 `k` 个保留 bin 的频率坐标近似为：
 
 ```text
 freq_k = k / window_seconds
@@ -389,7 +389,7 @@ freq_k = k / window_seconds
 因为 DC bin 已经删除，所以这里 `k` 从 1 开始。随后做对数压缩和归一化：
 
 ```text
-value_k = log1p(freq_k) / log1p(max_freq)
+value_k = (log(freq_k) - log(freq_1)) / (log(max_freq) - log(freq_1))
 value_k = value_k * max(1, F - 1)
 ```
 
@@ -400,6 +400,24 @@ freq_tokens = freq_tokens + sincos(value_k)
 ```
 
 使用 log-frequency 坐标的目的，是让低频段的位置变化被表示得更细，高频段被相对压缩；这通常更符合振动频谱中低频结构较重要、频率跨度较大的情况。
+
+设置 `--freq_position_encoding harmonic_pope` 后，`FrequencyBinTokenizer` 不再加上述
+sin/cos 位置编码，而是只输出幅值 token。频率坐标进入专用频域 encoder：
+
+```text
+Q, K = RoPE(Q, log-frequency), RoPE(K, log-frequency)
+score_ij = Q_i K_j / sqrt(d) + PoPE(freq_i, freq_j)
+```
+
+其中 `PoPE(freq_i, freq_j)` 包含两个部分：
+
+```text
+- learnable distance penalty over |normalized_log_freq_i - normalized_log_freq_j|
+- learnable harmonic bias over |log(freq_i / freq_j)| near log(2), log(3), log(4), ...
+```
+
+候选倍频由 `--freq_pope_harmonics` 控制，默认 `2,3,4,5`；匹配宽度由
+`--freq_pope_sigma` 控制。
 
 ### 4.3 mask 与 Transformer
 
@@ -726,6 +744,17 @@ concat feature [B, 2D]
 
 --freq_bin_dropout
   只影响 freq_only 对比学习增强。
+
+--freq_position_encoding {additive_log_sincos,none,harmonic_pope}
+  global_fft only。控制频率坐标如何进入频域分支。
+  additive_log_sincos 是默认旧行为；harmonic_pope 使用 Q/K RoPE 和 harmonic-aware
+  pairwise attention bias。
+
+--freq_pope_harmonics
+  harmonic_pope only。逗号分隔的倍频比例，默认 2,3,4,5。
+
+--freq_pope_sigma
+  harmonic_pope only。log-ratio 倍频匹配宽度。
 
 --freq_tokenizer {global_fft,patch_fft}
   控制频域 tokenizer。默认 global_fft，保持旧行为不变。

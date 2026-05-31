@@ -1,6 +1,6 @@
 def add_optimization_arguments(parser):
     group = parser.add_argument_group("optimization and dataloader configuration")
-    group.add_argument("--pretrain_batch_size", type=int, default=256)
+    group.add_argument("--pretrain_batch_size", type=int, default=128)
     group.add_argument("--finetune_batch_size", type=int, default=64)
     group.add_argument(
         "--eval_batch_size",

@@ -3,6 +3,7 @@ import math
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 
 def _sincos_from_values(values, embed_dim):
@@ -41,6 +42,240 @@ def _make_transformer_encoder(embed_dim, heads, depth, dropout):
         num_layers=max(1, int(depth)),
         norm=nn.LayerNorm(embed_dim),
     )
+
+
+def _parse_harmonic_ratios(value):
+    ratios = []
+    for item in str(value).split(","):
+        item = item.strip()
+        if not item:
+            continue
+        ratio = float(item)
+        if ratio <= 1.0:
+            raise ValueError("freq_pope_harmonics must contain ratios > 1")
+        ratios.append(ratio)
+    if not ratios:
+        raise ValueError("freq_pope_harmonics must not be empty")
+    return ratios
+
+
+def _apply_rope(x, positions, rope_base):
+    if x.size(-1) % 2 != 0:
+        raise ValueError("RoPE expects an even per-head dimension")
+    theta = torch.exp(
+        torch.arange(
+            0,
+            x.size(-1),
+            2,
+            device=x.device,
+            dtype=x.dtype,
+        )
+        * -(math.log(float(rope_base)) / x.size(-1))
+    )
+    phase = positions.to(device=x.device, dtype=x.dtype).view(1, 1, -1, 1)
+    phase = phase * theta.view(1, 1, 1, -1)
+    cos_phase = torch.cos(phase)
+    sin_phase = torch.sin(phase)
+    x_even = x[..., 0::2]
+    x_odd = x[..., 1::2]
+    rotated = torch.empty_like(x)
+    rotated[..., 0::2] = x_even * cos_phase - x_odd * sin_phase
+    rotated[..., 1::2] = x_even * sin_phase + x_odd * cos_phase
+    return rotated
+
+
+class HarmonicPoPEEncoderLayer(nn.Module):
+    def __init__(
+        self,
+        embed_dim,
+        heads,
+        dropout,
+        window_seconds,
+        harmonic_ratios,
+        harmonic_sigma,
+        rope_base,
+    ):
+        super().__init__()
+        self.embed_dim = int(embed_dim)
+        self.num_heads = _compatible_num_heads(self.embed_dim, int(heads))
+        if self.embed_dim % self.num_heads != 0:
+            raise ValueError("embed_dim must be divisible by heads")
+        self.head_dim = self.embed_dim // self.num_heads
+        if self.head_dim % 2 != 0:
+            raise ValueError(
+                "Per-head dimension (%d) must be even for frequency RoPE"
+                % self.head_dim
+            )
+        self.window_seconds = float(window_seconds)
+        if self.window_seconds <= 0:
+            raise ValueError("window_seconds must be > 0 for harmonic PoPE")
+        self.harmonic_sigma = float(harmonic_sigma)
+        if self.harmonic_sigma <= 0:
+            raise ValueError("freq_pope_sigma must be > 0")
+        self.rope_base = float(rope_base)
+        if self.rope_base <= 1:
+            raise ValueError("freq_rope_base must be > 1")
+
+        ratios = torch.tensor(harmonic_ratios, dtype=torch.float32)
+        self.register_buffer("harmonic_log_ratios", torch.log(ratios), persistent=False)
+        self.q_proj = nn.Linear(self.embed_dim, self.embed_dim, bias=False)
+        self.k_proj = nn.Linear(self.embed_dim, self.embed_dim, bias=False)
+        self.v_proj = nn.Linear(self.embed_dim, self.embed_dim, bias=False)
+        self.out_proj = nn.Linear(self.embed_dim, self.embed_dim, bias=False)
+        self.distance_log_slope = nn.Parameter(torch.zeros(self.num_heads))
+        self.harmonic_weight = nn.Parameter(
+            torch.zeros(self.num_heads, len(harmonic_ratios))
+        )
+        self.norm1 = nn.LayerNorm(self.embed_dim)
+        self.norm2 = nn.LayerNorm(self.embed_dim)
+        self.ffn = nn.Sequential(
+            nn.Linear(self.embed_dim, 4 * self.embed_dim),
+            nn.GELU(),
+            nn.Dropout(p=float(dropout)),
+            nn.Linear(4 * self.embed_dim, self.embed_dim),
+        )
+        self.dropout = nn.Dropout(p=float(dropout))
+
+    def _frequency_coordinates(self, seq_len, device, dtype):
+        freqs = torch.arange(1, seq_len + 1, device=device, dtype=dtype)
+        freqs = freqs / self.window_seconds
+        log_freqs = torch.log(freqs.clamp_min(1e-12))
+        denom = (log_freqs[-1] - log_freqs[0]).clamp_min(1e-6)
+        norm_log_freqs = (log_freqs - log_freqs[0]) / denom
+        rope_positions = norm_log_freqs * max(1, seq_len - 1)
+        return log_freqs, norm_log_freqs, rope_positions
+
+    def _pope_bias(self, seq_len, device, dtype):
+        log_freqs, norm_log_freqs, _ = self._frequency_coordinates(seq_len, device, dtype)
+        distance = (norm_log_freqs[:, None] - norm_log_freqs[None, :]).abs()
+        distance_bias = -F.softplus(self.distance_log_slope).to(dtype=dtype)
+        distance_bias = distance_bias.view(1, self.num_heads, 1, 1) * distance.view(
+            1,
+            1,
+            seq_len,
+            seq_len,
+        )
+
+        log_ratio = (log_freqs[:, None] - log_freqs[None, :]).abs()
+        harmonic_delta = log_ratio.unsqueeze(-1) - self.harmonic_log_ratios.to(
+            device=device,
+            dtype=dtype,
+        ).view(1, 1, -1)
+        harmonic_features = torch.exp(
+            -0.5 * (harmonic_delta / self.harmonic_sigma) ** 2
+        )
+        harmonic_bias = torch.einsum(
+            "ijr,hr->hij",
+            harmonic_features,
+            self.harmonic_weight.to(dtype=dtype),
+        ).unsqueeze(0)
+        return distance_bias + harmonic_bias
+
+    def forward(self, x, token_mask=None):
+        batch_size, seq_len, _ = x.shape
+        residual = x
+        x_norm = self.norm1(x)
+        q = self.q_proj(x_norm)
+        k = self.k_proj(x_norm)
+        v = self.v_proj(x_norm)
+        q = q.view(batch_size, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
+        k = k.view(batch_size, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
+        v = v.view(batch_size, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
+
+        _, _, rope_positions = self._frequency_coordinates(seq_len, x.device, q.dtype)
+        q = _apply_rope(q, rope_positions, self.rope_base)
+        k = _apply_rope(k, rope_positions, self.rope_base)
+
+        scores = torch.matmul(q, k.transpose(-2, -1)) / math.sqrt(float(self.head_dim))
+        scores = scores + self._pope_bias(seq_len, x.device, scores.dtype)
+
+        query_mask = None
+        if token_mask is not None:
+            token_mask = token_mask.to(device=x.device, dtype=torch.bool)
+            query_mask = token_mask.unsqueeze(1).unsqueeze(-1)
+            key_mask = token_mask.unsqueeze(1).unsqueeze(2)
+            empty_rows = token_mask.sum(dim=1) == 0
+            if empty_rows.any():
+                key_mask = key_mask.clone()
+                key_mask[empty_rows, :, :, 0] = True
+            scores = scores.masked_fill(~key_mask, torch.finfo(scores.dtype).min)
+
+        attn = torch.softmax(scores, dim=-1)
+        attn = self.dropout(attn)
+        if query_mask is not None:
+            attn = attn * query_mask.to(dtype=attn.dtype)
+        attended = torch.matmul(attn, v)
+        attended = attended.transpose(1, 2).contiguous().view(
+            batch_size,
+            seq_len,
+            self.embed_dim,
+        )
+        x = residual + self.dropout(self.out_proj(attended))
+        x = x + self.dropout(self.ffn(self.norm2(x)))
+        if token_mask is not None:
+            x = x.masked_fill(~token_mask.unsqueeze(-1), 0.0)
+        return x
+
+
+class HarmonicPoPEEncoder(nn.Module):
+    def __init__(
+        self,
+        embed_dim,
+        heads,
+        depth,
+        dropout,
+        window_seconds,
+        harmonic_ratios,
+        harmonic_sigma,
+        rope_base,
+    ):
+        super().__init__()
+        self.layers = nn.ModuleList(
+            [
+                HarmonicPoPEEncoderLayer(
+                    embed_dim,
+                    heads,
+                    dropout,
+                    window_seconds,
+                    harmonic_ratios,
+                    harmonic_sigma,
+                    rope_base,
+                )
+                for _ in range(max(1, int(depth)))
+            ]
+        )
+        self.norm = nn.LayerNorm(int(embed_dim))
+
+    def forward(self, src, src_key_padding_mask=None):
+        token_mask = None
+        if src_key_padding_mask is not None:
+            token_mask = ~src_key_padding_mask.to(device=src.device, dtype=torch.bool)
+        x = src
+        for layer in self.layers:
+            x = layer(x, token_mask=token_mask)
+        x = self.norm(x)
+        if token_mask is not None:
+            x = x.masked_fill(~token_mask.unsqueeze(-1), 0.0)
+        return x
+
+
+def _make_frequency_encoder(args, embed_dim, heads, depth, dropout, use_global_fft):
+    if (
+        use_global_fft
+        and getattr(args, "freq_position_encoding", "additive_log_sincos")
+        == "harmonic_pope"
+    ):
+        return HarmonicPoPEEncoder(
+            embed_dim,
+            heads,
+            depth,
+            dropout,
+            float(args.window_seconds),
+            _parse_harmonic_ratios(getattr(args, "freq_pope_harmonics", "2,3,4,5")),
+            float(getattr(args, "freq_pope_sigma", 0.08)),
+            float(getattr(args, "freq_rope_base", 10000.0)),
+        )
+    return _make_transformer_encoder(embed_dim, heads, depth, dropout)
 
 
 def _masked_mean(tokens, token_mask):
