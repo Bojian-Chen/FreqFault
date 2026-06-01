@@ -27,9 +27,19 @@ def add_data_arguments(parser):
     group.add_argument(
         "--freq_data_normalize",
         choices=["inherit"] + normalize_choices,
-        default="minmax",
+        default="sample_minmax",
         help=(
             "Frequency-branch normalization mode. inherit uses --data_normalize."
+        ),
+    )
+    group.add_argument(
+        "--freq_fft_source_normalize",
+        choices=["inherit"] + normalize_choices,
+        default="none",
+        help=(
+            "Frequency-branch source normalization before FFT. inherit uses "
+            "--data_normalize; freq_data_normalize still applies after FFT "
+            "magnitude extraction."
         ),
     )
     group.add_argument(

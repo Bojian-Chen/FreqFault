@@ -54,6 +54,10 @@ def run_core_lines(args):
     if args.model_arch in ["freq_only", "timefreq"]:
         lines.append("freq_max_bins: %d" % args.freq_max_bins)
         lines.append("freq_transformer_layers: %d" % args.freq_transformer_layers)
+        lines.append(
+            "freq_fft_source_normalize: %s"
+            % getattr(args, "freq_fft_source_normalize", "none")
+        )
         lines.append("freq_data_normalize: %s" % getattr(args, "freq_data_normalize", "inherit"))
     if args.model_arch in ["time_only", "timefreq"]:
         lines.append("time_data_normalize: %s" % getattr(args, "time_data_normalize", "inherit"))

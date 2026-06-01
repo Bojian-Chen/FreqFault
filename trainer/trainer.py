@@ -354,9 +354,13 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
     split_paths_map = {}
     time_data_normalize = _resolve_branch_normalize(args, "time_data_normalize")
     freq_data_normalize = _resolve_branch_normalize(args, "freq_data_normalize")
+    freq_fft_source_normalize = _resolve_branch_normalize(
+        args,
+        "freq_fft_source_normalize",
+    )
     source_time_normalize = time_data_normalize
     if args.model_arch == "freq_only" and args.input_domain == "time_masked":
-        source_time_normalize = freq_data_normalize
+        source_time_normalize = freq_fft_source_normalize
 
     for split in SPLIT_NAMES:
         split_paths_map[split] = _find_split_paths(
@@ -373,6 +377,7 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
         data_normalize=args.data_normalize,
         time_data_normalize=source_time_normalize,
         freq_data_normalize=freq_data_normalize,
+        freq_fft_source_normalize=freq_fft_source_normalize,
         target_seq_len=_resample_target_len(args),
         input_domain=args.input_domain,
     )
@@ -404,6 +409,7 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
             data_normalize=args.data_normalize,
             time_data_normalize=source_time_normalize,
             freq_data_normalize=freq_data_normalize,
+            freq_fft_source_normalize=freq_fft_source_normalize,
             augment_methods=(args.augment_methods if split == "train" else []),
             jitter_std=args.augment_jitter_std,
             scale_std=args.augment_scale_std,
@@ -733,10 +739,11 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
             )
         )
     print(
-        "  Data transform: data_normalize=%s time_data_normalize=%s freq_data_normalize=%s augment_methods=%s"
+        "  Data transform: data_normalize=%s time_data_normalize=%s freq_fft_source_normalize=%s freq_data_normalize=%s augment_methods=%s"
         % (
             args.data_normalize,
             _resolve_branch_normalize(args, "time_data_normalize"),
+            _resolve_branch_normalize(args, "freq_fft_source_normalize"),
             _resolve_branch_normalize(args, "freq_data_normalize"),
             ",".join(args.augment_methods) if args.augment_methods else "none",
         )

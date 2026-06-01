@@ -111,8 +111,10 @@ class FFTMagnitude:
 
 
 class TimeFrequencyPair:
-    def __init__(self, time_normalize=None, freq_normalize=None):
+    def __init__(self, time_normalize=None, freq_source_normalize=None,
+                 freq_normalize=None):
         self.time_normalize = time_normalize
+        self.freq_source_normalize = freq_source_normalize
         self.freq_normalize = freq_normalize
         self.fft = FFTMagnitude()
 
@@ -121,7 +123,11 @@ class TimeFrequencyPair:
         if self.time_normalize is not None:
             time_x = self.time_normalize(time_x)
 
-        freq_x = self.fft(x)
+        freq_source_x = x
+        if self.freq_source_normalize is not None:
+            freq_source_x = self.freq_source_normalize(freq_source_x)
+
+        freq_x = self.fft(freq_source_x)
         if self.freq_normalize is not None:
             freq_x = self.freq_normalize(freq_x)
 
@@ -360,6 +366,7 @@ def _build_normalizer(data_normalize, dataset_stats=None):
 
 def build_transform(data_normalize="none", augment_methods=None,
                     time_data_normalize=None, freq_data_normalize=None,
+                    freq_fft_source_normalize=None,
                     jitter_std=0.01, scale_std=0.1, shift_ratio=0.05,
                     augment_probability=0.5, target_seq_len=0,
                     dataset_stats=None, input_domain="time",
@@ -368,6 +375,10 @@ def build_transform(data_normalize="none", augment_methods=None,
                     stft_band_edges_hz="0,1000,2000,4000,8000,12000"):
     time_data_normalize = data_normalize if time_data_normalize is None else time_data_normalize
     freq_data_normalize = data_normalize if freq_data_normalize is None else freq_data_normalize
+    freq_fft_source_normalize = (
+        data_normalize if freq_fft_source_normalize is None
+        else freq_fft_source_normalize
+    )
     transforms = [ToChannelFirst()]
     methods = list(augment_methods or [])
     if methods:
@@ -390,16 +401,34 @@ def build_transform(data_normalize="none", augment_methods=None,
 
     if input_domain == "timefreq":
         time_stats = dataset_stats.get("time") if isinstance(dataset_stats, dict) else dataset_stats
+        freq_source_stats = (
+            dataset_stats.get("freq_source")
+            if isinstance(dataset_stats, dict)
+            else dataset_stats
+        )
         freq_stats = dataset_stats.get("freq") if isinstance(dataset_stats, dict) else dataset_stats
         transforms.append(TimeFrequencyPair(
             time_normalize=_build_normalizer(time_data_normalize, time_stats),
+            freq_source_normalize=_build_normalizer(
+                freq_fft_source_normalize,
+                freq_source_stats,
+            ),
             freq_normalize=_build_normalizer(freq_data_normalize, freq_stats),
         ))
         return ComposeTransforms(transforms)
 
     if input_domain == "fft_mag":
+        source_stats = (
+            dataset_stats.get("freq_source")
+            if isinstance(dataset_stats, dict)
+            else dataset_stats
+        )
+        freq_stats = dataset_stats.get("freq") if isinstance(dataset_stats, dict) else dataset_stats
+        source_normalizer = _build_normalizer(freq_fft_source_normalize, source_stats)
+        if source_normalizer is not None:
+            transforms.append(source_normalizer)
         transforms.append(FFTMagnitude())
-        normalizer = _build_normalizer(freq_data_normalize, dataset_stats)
+        normalizer = _build_normalizer(freq_data_normalize, freq_stats)
         if normalizer is not None:
             transforms.append(normalizer)
         return ComposeTransforms(transforms)
@@ -620,15 +649,24 @@ def _uses_train_stats(data_normalize):
     return data_normalize in ["train_zscore", "train_minmax"]
 
 
-def _frequency_stats_transform():
-    return ComposeTransforms([ToChannelFirst(), FFTMagnitude()])
+def _frequency_stats_transform(source_normalizer=None):
+    transforms = [ToChannelFirst()]
+    if source_normalizer is not None:
+        transforms.append(source_normalizer)
+    transforms.append(FFTMagnitude())
+    return ComposeTransforms(transforms)
 
 
 def compute_dataset_stats(data_paths, data_normalize="none", target_seq_len=0,
                           input_domain="time", time_data_normalize=None,
-                          freq_data_normalize=None):
+                          freq_data_normalize=None,
+                          freq_fft_source_normalize=None):
     time_data_normalize = data_normalize if time_data_normalize is None else time_data_normalize
     freq_data_normalize = data_normalize if freq_data_normalize is None else freq_data_normalize
+    freq_fft_source_normalize = (
+        data_normalize if freq_fft_source_normalize is None
+        else freq_fft_source_normalize
+    )
 
     if input_domain == "timefreq":
         stats = {}
@@ -638,31 +676,52 @@ def compute_dataset_stats(data_paths, data_normalize="none", target_seq_len=0,
                 time_data_normalize,
                 ToChannelFirst(),
             )
+        if _uses_train_stats(freq_fft_source_normalize):
+            stats["freq_source"] = _compute_stats_for_transform(
+                data_paths,
+                freq_fft_source_normalize,
+                ToChannelFirst(),
+            )
         if _uses_train_stats(freq_data_normalize):
+            source_normalizer = _build_normalizer(
+                freq_fft_source_normalize,
+                stats.get("freq_source"),
+            )
             stats["freq"] = _compute_stats_for_transform(
                 data_paths,
                 freq_data_normalize,
-                _frequency_stats_transform(),
+                _frequency_stats_transform(source_normalizer),
+            )
+        return stats if stats else None
+
+    if input_domain == "fft_mag":
+        stats = {}
+        if _uses_train_stats(freq_fft_source_normalize):
+            stats["freq_source"] = _compute_stats_for_transform(
+                data_paths,
+                freq_fft_source_normalize,
+                ToChannelFirst(),
+            )
+        if _uses_train_stats(freq_data_normalize):
+            source_normalizer = _build_normalizer(
+                freq_fft_source_normalize,
+                stats.get("freq_source"),
+            )
+            stats["freq"] = _compute_stats_for_transform(
+                data_paths,
+                freq_data_normalize,
+                _frequency_stats_transform(source_normalizer),
             )
         return stats if stats else None
 
     effective_normalize = data_normalize
     if input_domain in ["time", "time_masked"]:
         effective_normalize = time_data_normalize
-    elif input_domain == "fft_mag":
-        effective_normalize = freq_data_normalize
 
     if not _uses_train_stats(effective_normalize):
         return None
     if len(data_paths) == 0:
         raise ValueError("data_paths is empty")
-
-    if input_domain == "fft_mag":
-        return _compute_stats_for_transform(
-            data_paths,
-            effective_normalize,
-            _frequency_stats_transform(),
-        )
 
     base_transform = build_base_transform(
         target_seq_len=target_seq_len,
