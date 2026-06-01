@@ -489,6 +489,7 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
     dataloaders = {}
     target_transform = None if require_targets else DummyTarget()
     split_paths_map = {}
+    active_splits = SPLIT_NAMES if require_targets else ("train", "val")
     time_data_normalize = _resolve_branch_normalize(args, "time_data_normalize")
     freq_data_normalize = _resolve_branch_normalize(args, "freq_data_normalize")
     freq_fft_source_normalize = _resolve_branch_normalize(
@@ -499,7 +500,7 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
     if args.model_arch == "freq_only" and args.input_domain == "time_masked":
         source_time_normalize = freq_fft_source_normalize
 
-    for split in SPLIT_NAMES:
+    for split in active_splits:
         split_paths_map[split] = _find_split_paths(
             data_dir,
             data_ids,
@@ -519,7 +520,7 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
         input_domain=args.input_domain,
     )
 
-    for split in SPLIT_NAMES:
+    for split in active_splits:
         data_paths = split_paths_map[split]
         if len(data_paths) == 0:
             continue
