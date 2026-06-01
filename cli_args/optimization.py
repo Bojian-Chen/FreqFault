@@ -17,6 +17,15 @@ def add_optimization_arguments(parser):
     group.add_argument("--pretrain_epochs", type=int, default=5)
     group.add_argument("--finetune_epochs", type=int, default=200)
     group.add_argument(
+        "--pretrain_train_subset_ratio",
+        type=float,
+        default=1.0,
+        help=(
+            "Use a fixed random fraction of the pretraining train split. Values in "
+            "(0, 1) select a subset; 1.0 uses all samples."
+        ),
+    )
+    group.add_argument(
         "--pretrain_val_subset_ratio",
         type=float,
         default=0.2,

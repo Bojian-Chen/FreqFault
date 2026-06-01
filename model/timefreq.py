@@ -30,7 +30,10 @@ class TimeFrequencyBackbone(nn.Module, TimeFrequencyFeatureMixin):
         self.use_patch_fft = self.freq_tokenizer_name == "patch_fft"
         self.use_fft_patch_conv = self.freq_tokenizer_name == "fft_patch_conv"
         self.use_model_fft = self.use_patch_fft or self.use_fft_patch_conv
-        self.use_freq_tail_stats = not self.use_model_fft
+        self.use_freq_tail_stats = (
+            (not self.use_model_fft)
+            and bool(getattr(args, "freq_tail_stats", True))
+        )
         self.shift_ratio = float(args.augment_shift_ratio)
         self.scale_std = float(args.augment_scale_std)
         self.time_self_contrast_weight = float(

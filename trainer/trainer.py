@@ -397,6 +397,14 @@ def _pretrain_val_subset_ratio(args):
     return getattr(args, "pretrain_val_subset_ratio", 1.0)
 
 
+def _pretrain_subset_ratio_for_split(args, split):
+    if split == "train":
+        return getattr(args, "pretrain_train_subset_ratio", 1.0)
+    if split == "val":
+        return _pretrain_val_subset_ratio(args)
+    return 1.0
+
+
 def _load_labels_for_paths(data_paths):
     labels = [load_class_labels(data_path) for data_path in data_paths]
     if not labels:
@@ -457,14 +465,15 @@ def _subset_indices_for_split(args, data_paths, split, require_targets):
             _split_seed(args, split, require_targets),
         )
 
-    if split != "val":
+    subset_ratio = _pretrain_subset_ratio_for_split(args, split)
+    if subset_ratio >= 1.0 and int(getattr(args, "pretrain_subset_size", 0)) <= 0:
         return None
     total_samples = _total_samples(data_paths, require_targets=False)
     subset_size = _subset_size_from_ratio(
         total_samples,
-        _pretrain_val_subset_ratio(args),
+        subset_ratio,
         getattr(args, "pretrain_subset_size", 0),
-        "pretrain_val_subset_ratio",
+        "pretrain_%s_subset_ratio" % split,
     )
     if subset_size <= 0:
         return None
@@ -830,11 +839,12 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
             )
         if args.model_arch in ["freq_only", "timefreq"]:
             print(
-                "  Frequency branch: tokenizer=%s layers=%d drop_dc=True freq_max_bins=%d freq_position_encoding=%s"
+                "  Frequency branch: tokenizer=%s layers=%d drop_dc=True freq_max_bins=%d freq_tail_stats=%s freq_position_encoding=%s"
                 % (
                     getattr(args, "freq_tokenizer", "global_fft"),
                     args.freq_transformer_layers,
                     args.freq_max_bins,
+                    bool(getattr(args, "freq_tail_stats", True)),
                     getattr(args, "freq_position_encoding", "additive_log_sincos"),
                 )
             )
@@ -912,8 +922,9 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
         )
     )
     print(
-        "  Fixed subset ratios: pretrain_val=%.4g finetune_val=%.4g finetune_test=%.4g"
+        "  Fixed subset ratios: pretrain_train=%.4g pretrain_val=%.4g finetune_val=%.4g finetune_test=%.4g"
         % (
+            float(getattr(args, "pretrain_train_subset_ratio", 1.0)),
             float(_pretrain_val_subset_ratio(args)),
             float(getattr(args, "finetune_val_subset_ratio", 1.0)),
             float(getattr(args, "finetune_test_subset_ratio", 1.0)),

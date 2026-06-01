@@ -27,6 +27,8 @@ def run_core_lines(args):
         "pretrain_batch_size: %d" % args.pretrain_batch_size,
         "finetune_batch_size: %d" % args.finetune_batch_size,
         "eval_batch_size: %d" % int(getattr(args, "eval_batch_size", 0)),
+        "pretrain_train_subset_ratio: %.8g"
+        % float(getattr(args, "pretrain_train_subset_ratio", 1.0)),
         "pretrain_val_subset_ratio: %.8g"
         % float(
             getattr(args, "pretrain_subset_ratio", None)
@@ -67,6 +69,10 @@ def run_core_lines(args):
         lines.append("time_transformer_layers: %d" % args.time_transformer_layers)
     if args.model_arch in ["freq_only", "timefreq"]:
         lines.append("freq_max_bins: %d" % args.freq_max_bins)
+        lines.append(
+            "freq_tail_stats: %s"
+            % bool(getattr(args, "freq_tail_stats", True))
+        )
         lines.append("freq_transformer_layers: %d" % args.freq_transformer_layers)
         lines.append(
             "freq_fft_source_normalize: %s"

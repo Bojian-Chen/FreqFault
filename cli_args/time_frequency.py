@@ -68,6 +68,16 @@ def add_time_frequency_arguments(parser):
         ),
     )
     group.add_argument(
+        "--freq_tail_stats",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            "timefreq/global_fft: encode statistics of FFT bins truncated by "
+            "freq_max_bins and add them to the frequency feature through a "
+            "gated residual. Use --no-freq_tail_stats to disable."
+        ),
+    )
+    group.add_argument(
         "--freq_transformer_layers",
         type=int,
         default=4,
