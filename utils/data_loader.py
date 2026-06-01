@@ -998,10 +998,14 @@ class MultiFileDataset(Dataset):
 
 class AttributeSubset(Subset):
     def __getattr__(self, name):
-        return getattr(self.dataset, name)
+        if name in ["dataset", "indices"]:
+            raise AttributeError(name)
+        dataset = object.__getattribute__(self, "dataset")
+        return getattr(dataset, name)
 
     def close(self):
-        close = getattr(self.dataset, "close", None)
+        dataset = object.__getattribute__(self, "dataset")
+        close = getattr(dataset, "close", None)
         if close is not None:
             close()
 
