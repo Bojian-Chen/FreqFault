@@ -30,6 +30,7 @@ class TimeFrequencyBackbone(nn.Module, TimeFrequencyFeatureMixin):
         self.use_patch_fft = self.freq_tokenizer_name == "patch_fft"
         self.use_fft_patch_conv = self.freq_tokenizer_name == "fft_patch_conv"
         self.use_model_fft = self.use_patch_fft or self.use_fft_patch_conv
+        self.use_freq_tail_stats = not self.use_model_fft
         self.shift_ratio = float(args.augment_shift_ratio)
         self.scale_std = float(args.augment_scale_std)
         self.time_self_contrast_weight = float(
@@ -64,6 +65,18 @@ class TimeFrequencyBackbone(nn.Module, TimeFrequencyFeatureMixin):
             not self.use_model_fft,
         )
         self.time_projector = _make_projector(self.embed_dim, self.projection_dim)
+        if self.use_freq_tail_stats:
+            self.freq_tail_encoder = nn.Sequential(
+                nn.LayerNorm(5),
+                nn.Linear(5, self.embed_dim),
+                nn.GELU(),
+                nn.Linear(self.embed_dim, self.embed_dim),
+                nn.LayerNorm(self.embed_dim),
+            )
+            self.freq_tail_scale = nn.Parameter(torch.zeros(1))
+        else:
+            self.freq_tail_encoder = None
+            self.register_parameter("freq_tail_scale", None)
         self.freq_projector = _make_projector(self.embed_dim, self.projection_dim)
         self.head = _make_dual_classifier(
             self.embed_dim,
@@ -85,16 +98,51 @@ class TimeFrequencyBackbone(nn.Module, TimeFrequencyFeatureMixin):
                 batch.get("time_mask"),
                 None,
                 None,
+                None,
             )
         return (
             batch["time_x"],
             batch.get("time_mask"),
             batch["freq_x"],
             batch.get("freq_mask"),
+            batch.get("freq_tail_stats"),
         )
 
+    def _flatten_freq_tail_stats(self, freq_tail_stats, batch_size, num_channels,
+                                 device, dtype):
+        num_flat = int(batch_size) * int(num_channels)
+        if freq_tail_stats is None:
+            return torch.zeros(num_flat, 5, device=device, dtype=dtype)
+        freq_tail_stats = freq_tail_stats.to(device=device, dtype=dtype)
+        if freq_tail_stats.ndim == 3:
+            return freq_tail_stats.reshape(-1, freq_tail_stats.size(-1))
+        if freq_tail_stats.ndim == 2:
+            if int(freq_tail_stats.size(0)) == num_flat:
+                return freq_tail_stats
+            if int(freq_tail_stats.size(0)) == int(batch_size) and int(num_channels) == 1:
+                return freq_tail_stats
+        raise ValueError(
+            "freq_tail_stats shape %s is incompatible with batch=%d channels=%d"
+            % (tuple(freq_tail_stats.shape), int(batch_size), int(num_channels))
+        )
+
+    def _apply_freq_tail_feature(self, freq_feature, freq_tail_stats):
+        if not self.use_freq_tail_stats:
+            return freq_feature
+        if freq_tail_stats is None:
+            freq_tail_stats = freq_feature.new_zeros(freq_feature.size(0), 5)
+        else:
+            freq_tail_stats = freq_tail_stats.to(
+                device=freq_feature.device,
+                dtype=freq_feature.dtype,
+            )
+        tail_feature = self.freq_tail_encoder(freq_tail_stats)
+        tail_mask = (freq_tail_stats[:, 0:1] > 0).to(dtype=tail_feature.dtype)
+        tail_gate = torch.tanh(self.freq_tail_scale).to(dtype=tail_feature.dtype)
+        return freq_feature + tail_gate * tail_mask * tail_feature
+
     def forward(self, batch):
-        time_x, time_mask, freq_x, freq_mask = self._unpack(batch)
+        time_x, time_mask, freq_x, freq_mask, freq_tail_stats = self._unpack(batch)
         time_x, time_mask, batch_size, num_channels = _flatten_channel_samples(
             time_x,
             time_mask,
@@ -110,6 +158,17 @@ class TimeFrequencyBackbone(nn.Module, TimeFrequencyFeatureMixin):
                 freq_mask,
             )
             freq_feature = self.encode_frequency_feature(freq_x, freq_mask=freq_mask)
+            freq_tail_stats = self._flatten_freq_tail_stats(
+                freq_tail_stats,
+                freq_batch_size,
+                freq_num_channels,
+                freq_feature.device,
+                freq_feature.dtype,
+            )
+            freq_feature = self._apply_freq_tail_feature(
+                freq_feature,
+                freq_tail_stats,
+            )
         time_feature = _mean_channel_features(time_feature, batch_size, num_channels)
         freq_feature = _mean_channel_features(
             freq_feature,
@@ -127,7 +186,7 @@ class TimeFrequencyBackbone(nn.Module, TimeFrequencyFeatureMixin):
         return self.predict(self.forward(batch))
 
     def cl_pretrain(self, batch):
-        time_x, time_mask, freq_x, freq_mask = self._unpack(batch)
+        time_x, time_mask, freq_x, freq_mask, freq_tail_stats = self._unpack(batch)
         time_x, time_mask, _, _ = _flatten_channel_samples(
             time_x,
             time_mask,
@@ -136,13 +195,21 @@ class TimeFrequencyBackbone(nn.Module, TimeFrequencyFeatureMixin):
         if self.use_model_fft:
             freq_feature = self.encode_patch_frequency_feature(time_x, time_mask=time_mask)
         else:
-            freq_x, freq_mask, _, _ = _flatten_channel_samples(
+            freq_x, freq_mask, freq_batch_size, freq_num_channels = _flatten_channel_samples(
                 freq_x,
                 freq_mask,
             )
             freq_feature = self.encode_frequency_feature(freq_x, freq_mask=freq_mask)
+            freq_tail_stats = self._flatten_freq_tail_stats(
+                freq_tail_stats,
+                freq_batch_size,
+                freq_num_channels,
+                freq_feature.device,
+                freq_feature.dtype,
+            )
+        freq_cross_feature = self._apply_freq_tail_feature(freq_feature, freq_tail_stats)
         z_time = self.time_projector(time_feature)
-        z_freq = self.freq_projector(freq_feature)
+        z_freq = self.freq_projector(freq_cross_feature)
         output = {
             "cross": (F.normalize(z_time, dim=1), F.normalize(z_freq, dim=1)),
         }

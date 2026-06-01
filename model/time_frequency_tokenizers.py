@@ -53,7 +53,7 @@ class ContinuousTimeTokenizer(nn.Module):
             self.k_proj = nn.Linear(self.num_channels, self.embed_dim, bias=False)
             self.v_proj = nn.Linear(self.num_channels, self.embed_dim, bias=False)
         else:
-            self.point_proj = nn.Linear(self.num_channels, self.embed_dim)
+            self.point_proj = nn.Linear(self.num_channels, self.embed_dim, bias=False)
             self.attn_query = nn.Parameter(torch.zeros(1, 1, self.embed_dim))
             self.mha_q_proj = nn.Linear(self.embed_dim, self.embed_dim, bias=False)
             self.mha_k_proj = nn.Linear(self.embed_dim, self.embed_dim, bias=False)

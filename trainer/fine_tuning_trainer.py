@@ -58,7 +58,13 @@ def _batch_to_xy(batch, device, args):
             for key, value in batch.items():
                 if not torch.is_tensor(value):
                     moved[key] = value
-                elif key in ["time_x", "freq_x", "stft_x", "stft_freqs"]:
+                elif key in [
+                    "time_x",
+                    "freq_x",
+                    "freq_tail_stats",
+                    "stft_x",
+                    "stft_freqs",
+                ]:
                     moved[key] = value.float().to(device)
                 else:
                     moved[key] = value.to(device)

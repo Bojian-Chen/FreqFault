@@ -1151,6 +1151,27 @@ def pad_frequency_collate(batch, max_freq_bins=600, flatten_channels=False):
     }
 
 
+def _freq_tail_stats(non_dc_freq, kept_len):
+    total_len = int(non_dc_freq.shape[-1])
+    kept_len = min(max(0, int(kept_len)), total_len)
+    tail = non_dc_freq[..., kept_len:]
+    tail_len = int(tail.shape[-1])
+    stats_shape = tuple(non_dc_freq.shape[:-1]) + (5,)
+    stats = non_dc_freq.new_zeros(stats_shape)
+    if total_len <= 0 or tail_len <= 0:
+        return stats
+
+    tail_float = tail.float()
+    stats[..., 0] = float(tail_len) / float(total_len)
+    stats[..., 1] = tail_float.mean(dim=-1).to(dtype=stats.dtype)
+    stats[..., 2] = tail_float.std(dim=-1, unbiased=False).to(dtype=stats.dtype)
+    stats[..., 3] = tail_float.amax(dim=-1).to(dtype=stats.dtype)
+    stats[..., 4] = torch.sqrt(
+        tail_float.pow(2).mean(dim=-1).clamp_min(0.0)
+    ).to(dtype=stats.dtype)
+    return stats
+
+
 def pad_timefreq_collate(batch, max_freq_bins=600, flatten_channels=False):
     xs = [item[0] for item in batch]
     ys = [item[1] for item in batch]
@@ -1165,6 +1186,7 @@ def pad_timefreq_collate(batch, max_freq_bins=600, flatten_channels=False):
     padded_freq_xs = []
     time_masks = []
     freq_masks = []
+    freq_tail_stats = []
     output_ys = []
     raw_lengths = []
 
@@ -1179,8 +1201,9 @@ def pad_timefreq_collate(batch, max_freq_bins=600, flatten_channels=False):
         if valid_freq_len > 0:
             freq_x = freq_x[..., 1:]
             valid_freq_len -= 1
-        valid_freq_len = min(valid_freq_len, freq_output_len)
-        freq_x = freq_x[..., :valid_freq_len]
+        kept_freq_len = min(valid_freq_len, freq_output_len)
+        tail_stats = _freq_tail_stats(freq_x, kept_freq_len)
+        freq_x = freq_x[..., :kept_freq_len]
 
         if flatten_channels:
             num_channels = int(time_x.shape[0])
@@ -1203,16 +1226,17 @@ def pad_timefreq_collate(batch, max_freq_bins=600, flatten_channels=False):
                 time_masks.append(time_mask)
 
                 channel_freq_x = freq_x[channel_id:channel_id + 1]
-                if valid_freq_len < freq_output_len:
+                if kept_freq_len < freq_output_len:
                     channel_freq_x = F.pad(
                         channel_freq_x,
-                        (0, freq_output_len - valid_freq_len),
+                        (0, freq_output_len - kept_freq_len),
                     )
                 padded_freq_xs.append(channel_freq_x)
 
                 freq_mask = torch.zeros(freq_output_len, dtype=torch.bool)
-                freq_mask[:valid_freq_len] = True
+                freq_mask[:kept_freq_len] = True
                 freq_masks.append(freq_mask)
+                freq_tail_stats.append(tail_stats[channel_id:channel_id + 1])
                 output_ys.append(y)
                 raw_lengths.append(torch.tensor(raw_len, dtype=torch.long))
             continue
@@ -1225,13 +1249,14 @@ def pad_timefreq_collate(batch, max_freq_bins=600, flatten_channels=False):
         time_mask[:valid_time_len] = True
         time_masks.append(time_mask)
 
-        if valid_freq_len < freq_output_len:
-            freq_x = F.pad(freq_x, (0, freq_output_len - valid_freq_len))
+        if kept_freq_len < freq_output_len:
+            freq_x = F.pad(freq_x, (0, freq_output_len - kept_freq_len))
         padded_freq_xs.append(freq_x)
 
         freq_mask = torch.zeros(freq_output_len, dtype=torch.bool)
-        freq_mask[:valid_freq_len] = True
+        freq_mask[:kept_freq_len] = True
         freq_masks.append(freq_mask)
+        freq_tail_stats.append(tail_stats)
         output_ys.append(y)
         raw_lengths.append(torch.tensor(raw_len, dtype=torch.long))
 
@@ -1246,6 +1271,7 @@ def pad_timefreq_collate(batch, max_freq_bins=600, flatten_channels=False):
         "time_mask": torch.stack(time_masks, dim=0),
         "freq_x": torch.stack(padded_freq_xs, dim=0),
         "freq_mask": torch.stack(freq_masks, dim=0),
+        "freq_tail_stats": torch.stack(freq_tail_stats, dim=0),
         "raw_len": torch.stack(raw_lengths, dim=0),
         "y": y,
     }
