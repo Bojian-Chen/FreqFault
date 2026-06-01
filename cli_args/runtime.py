@@ -3,7 +3,6 @@ def add_runtime_arguments(parser):
     checkpoint_group.add_argument(
         "--pretrained_path",
         type=str,
-        # default="log/TPFFT/unifault/all_unifault_tiny_len1024_pre_CWRU-FEMTO-XJTUSY-UO-IMS_FD-KAIST1-KAIST2-KAIST3-MFPT-HITSM_SpectraQuest-HITSM_self_built_ft_PU_20260505_204207/pretrain/best_pretrain.pt"
         default="",
     )
     checkpoint_group.add_argument(
@@ -21,7 +20,16 @@ def add_runtime_arguments(parser):
         default="best",
         help="Checkpoint selector for --pretrained_run: best, latest, or epoch:N.",
     )
-    checkpoint_group.add_argument("--output_dir", type=str, default="log/TPFFT")
+    checkpoint_group.add_argument("--output_dir", type=str, default="log")
+    checkpoint_group.add_argument(
+        "--run_name",
+        type=str,
+        default="",
+        help=(
+            "Short human-readable run directory prefix. The final directory is "
+            "run_name plus a short hash under output_dir/model_arch."
+        ),
+    )
     checkpoint_group.add_argument(
         "--save_logs",
         "--save-logs",
@@ -77,4 +85,3 @@ def add_runtime_arguments(parser):
         default=0,
         help="Use 0 for all batches. Useful for smoke tests.",
     )
-

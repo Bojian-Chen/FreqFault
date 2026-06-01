@@ -1,0 +1,7 @@
+# Normal TF-ProFM experiment config.
+# Run with:
+#   python main.py --config configs/experiments/single_runs/tf_profm_default.yaml
+
+base_config: ../../base_configs/base_tf_profm.yaml
+
+run_name: tf_profm_default

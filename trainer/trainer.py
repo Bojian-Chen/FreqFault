@@ -330,6 +330,21 @@ def _short_tag(value, max_length=90):
     return "%s-%s" % (value[:max_length - 9], digest)
 
 
+def _run_hash(args, pretrain_data_ids, finetune_data_ids, timestamp, run_prefix):
+    payload = [
+        "timestamp=%s" % timestamp,
+        "run_prefix=%s" % run_prefix,
+        "stage=%s" % args.stage,
+        "arch=%s" % args.model_arch,
+        "model_size=%s" % args.model_size,
+        "pretrain=%s" % _format_data_ids(pretrain_data_ids),
+        "finetune=%s" % _format_data_ids(finetune_data_ids),
+        "seed=%s" % getattr(args, "seed", ""),
+        "sweep=%s" % getattr(args, "_sweep_name", ""),
+    ]
+    return hashlib.sha1("\n".join(payload).encode("utf-8")).hexdigest()[:8]
+
+
 def _uses_parquet(data_paths):
     return any(path.lower().endswith(".parquet") for path in data_paths)
 
@@ -724,50 +739,17 @@ def _ensure_test_split(dataloaders, role):
 
 def make_run_dirs(args, pretrain_data_ids, finetune_data_ids):
     timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-
-    if args.stage == "pretrain":
-        data_tag = _short_tag("pre_%s" % _data_tag(pretrain_data_ids))
-    elif args.stage == "finetune":
-        data_tag = _short_tag("ft_%s" % _data_tag(finetune_data_ids))
+    requested_run_name = str(getattr(args, "run_name", "") or "").strip()
+    sweep_name = str(getattr(args, "_sweep_name", "") or "").strip()
+    if requested_run_name:
+        run_prefix = safe_tag(requested_run_name)
+    elif sweep_name:
+        run_prefix = safe_tag(sweep_name)
     else:
-        data_tag = _short_tag("pre_%s_ft_%s" % (
-            _data_tag(pretrain_data_ids),
-            _data_tag(finetune_data_ids),
-        ))
-
-    detail_tags = []
-    if args.model_arch in ["time_only", "timefreq"]:
-        detail_tags.append("tp%s" % safe_tag("%g" % args.time_patch_seconds))
-        detail_tags.append(
-            "ta%s" % safe_tag(getattr(args, "time_patch_attention", "lipm_mhsa"))
-        )
-    if args.model_arch in ["freq_only", "timefreq"]:
-        detail_tags.append("fb%d" % args.freq_max_bins)
-        if getattr(args, "freq_tokenizer", "global_fft") == "global_fft":
-            detail_tags.append(
-                "fpos%s"
-                % safe_tag(getattr(args, "freq_position_encoding", "additive_log_sincos"))
-            )
-    if args.model_arch == "unifault":
-        detail_tags.append("len%d" % args.unifault_resample_len)
-    if args.model_arch == "TF-ProFM":
-        detail_tags.append("len%d" % args.tf_profm_input_len)
-        detail_tags.append("p%d" % args.tf_profm_patch_len)
-        detail_tags.append("n%d" % args.tf_profm_num_patches)
-    if args.model_arch == "stft_vit":
-        detail_tags.append("sw%s" % safe_tag("%g" % args.stft_window_seconds))
-        detail_tags.append("ss%s" % safe_tag("%g" % args.stft_stride_seconds))
-        detail_tags.append("sb%d" % max(0, len(str(args.stft_band_edges_hz).split(",")) - 1))
-    detail_tag = "_".join(detail_tags) if detail_tags else "default"
-
-    run_name = "%s_%s_%s_%s_%s_%s" % (
-        args.stage,
-        args.model_arch,
-        args.model_size,
-        detail_tag,
-        data_tag,
-        timestamp,
-    )
+        run_prefix = safe_tag("%s_%s_%s" % (args.stage, args.model_arch, args.model_size))
+    run_prefix = _short_tag(run_prefix, max_length=72)
+    digest = _run_hash(args, pretrain_data_ids, finetune_data_ids, timestamp, run_prefix)
+    run_name = "%s-%s" % (run_prefix, digest)
     args.run_name = run_name
     args.arch_output_dir = os.path.join(args.output_dir, args.model_arch)
     args.run_dir = os.path.join(args.arch_output_dir, run_name)
@@ -781,6 +763,8 @@ def make_run_dirs(args, pretrain_data_ids, finetune_data_ids):
             os.path.join(args.run_dir, "run_info.txt"),
             extra_lines=[
                 "run_name: %s" % run_name,
+                "run_prefix: %s" % run_prefix,
+                "run_hash: %s" % digest,
                 "arch_output_dir: %s" % args.arch_output_dir,
                 "pretrain_data_ids: %s" % _format_data_ids(pretrain_data_ids),
                 "finetune_data_ids: %s" % _format_data_ids(finetune_data_ids),
@@ -1028,6 +1012,9 @@ def save_run_args(args):
             "depth",
             "input_domain",
             "_device_ids",
+            "_sweep_index",
+            "_sweep_total",
+            "_sweep_name",
         ],
     )
     print("Saved args: %s" % args_yaml_path)

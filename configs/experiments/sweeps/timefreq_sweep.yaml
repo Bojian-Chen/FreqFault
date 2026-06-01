@@ -1,0 +1,39 @@
+# Time-frequency multi-run sweep.
+# Run with:
+#   python main.py --sweep_config configs/experiments/sweeps/timefreq_sweep.yaml
+#
+# This file uses both modes:
+# - experiments: manually named one-off runs
+# - matrix: automatic Cartesian product runs
+
+base_config: ../single_runs/timefreq_default.yaml
+
+base:
+  # Keep this sweep manageable for trial runs. Override from CLI if needed:
+  #   python main.py --sweep_config configs/experiments/sweeps/timefreq_sweep.yaml --pretrain_epochs 5
+  pretrain_epochs: 1
+  finetune_epochs: 1
+  pretrain_train_subset_ratio: 0.01
+  pretrain_val_subset_ratio: 0.01
+
+experiments:
+  - name: base
+    overrides: {}
+
+  - name: no_tail_stats
+    overrides:
+      freq_tail_stats: false
+
+  - name: no_self_contrast
+    overrides:
+      time_self_contrast_weight: 0.0
+      freq_self_contrast_weight: 0.0
+
+  - name: weak_self_contrast
+    overrides:
+      time_self_contrast_weight: 0.5
+      freq_self_contrast_weight: 0.5
+
+matrix:
+  lr: [0.001, 0.002]
+  freq_position_encoding: [harmonic_pope, additive_log_sincos]
