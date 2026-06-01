@@ -1,3 +1,6 @@
+import argparse
+
+
 def add_optimization_arguments(parser):
     group = parser.add_argument_group("optimization and dataloader configuration")
     group.add_argument("--pretrain_batch_size", type=int, default=128)
@@ -14,6 +17,57 @@ def add_optimization_arguments(parser):
     group.add_argument("--pretrain_epochs", type=int, default=5)
     group.add_argument("--finetune_epochs", type=int, default=200)
     group.add_argument(
+        "--pretrain_val_subset_ratio",
+        type=float,
+        default=0.2,
+        help=(
+            "Use a fixed random fraction of the pretraining validation split. Values in "
+            "(0, 1) select a subset; 1.0 uses all samples."
+        ),
+    )
+    group.add_argument(
+        "--finetune_val_subset_ratio",
+        type=float,
+        default=0.2,
+        help=(
+            "Use a fixed class-balanced fraction of validation samples during "
+            "fine-tuning. Values in (0, 1) select a subset; 1.0 uses all samples."
+        ),
+    )
+    group.add_argument(
+        "--finetune_test_subset_ratio",
+        type=float,
+        default=1.0,
+        help=(
+            "Use a fixed class-balanced fraction of test samples during "
+            "fine-tuning. Values in (0, 1) select a subset; 1.0 uses all samples."
+        ),
+    )
+    group.add_argument(
+        "--pretrain_subset_ratio",
+        type=float,
+        default=None,
+        help=argparse.SUPPRESS,
+    )
+    group.add_argument(
+        "--pretrain_subset_size",
+        type=int,
+        default=0,
+        help=argparse.SUPPRESS,
+    )
+    group.add_argument(
+        "--finetune_val_subset_size",
+        type=int,
+        default=0,
+        help=argparse.SUPPRESS,
+    )
+    group.add_argument(
+        "--finetune_test_subset_size",
+        type=int,
+        default=0,
+        help=argparse.SUPPRESS,
+    )
+    group.add_argument(
         "--lr",
         type=float,
         default=1e-3,
@@ -28,7 +82,7 @@ def add_optimization_arguments(parser):
     group.add_argument(
         "--finetune_lr",
         type=float,
-        default=1e-2,
+        default=1e-3,
         help="Fine-tuning learning rate.",
     )
     group.add_argument(

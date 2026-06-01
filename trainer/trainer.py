@@ -3,6 +3,8 @@ import functools
 import hashlib
 import os
 
+import numpy as np
+
 from trainer.fine_tuning_trainer import train_finetuning
 from trainer.pretraining_trainer import train_pretraining
 from utils.config import save_args_yaml
@@ -18,6 +20,7 @@ from utils.data_loader import pad_time_collate
 from utils.data_loader import pad_timefreq_collate
 from utils.data_loader import infer_num_classes_from_file
 from utils.data_loader import inspect_data_file
+from utils.data_loader import load_class_labels
 from utils.distributed import barrier
 from utils.distributed import broadcast_object
 from utils.distributed import cleanup_distributed
@@ -347,6 +350,127 @@ def _resolve_branch_normalize(args, name):
     return value
 
 
+def _split_seed(args, split, require_targets):
+    split_offsets = {"train": 0, "val": 10_000, "test": 20_000}
+    stage_offset = 100_000 if require_targets else 0
+    return int(args.seed) + stage_offset + split_offsets.get(split, 30_000)
+
+
+def _total_samples(data_paths, require_targets):
+    total = 0
+    for data_path in data_paths:
+        total += int(
+            inspect_data_file(data_path, require_targets=require_targets)["samples"]
+        )
+    return total
+
+
+def _fixed_random_indices(total_samples, subset_size, seed):
+    subset_size = int(subset_size)
+    if subset_size <= 0 or subset_size >= total_samples:
+        return None
+    rng = np.random.default_rng(int(seed))
+    return np.sort(rng.permutation(total_samples)[:subset_size]).tolist()
+
+
+def _subset_size_from_ratio(total_samples, subset_ratio, legacy_subset_size, name):
+    total_samples = int(total_samples)
+    legacy_subset_size = int(legacy_subset_size)
+    subset_ratio = float(subset_ratio)
+    if legacy_subset_size > 0 and subset_ratio >= 1.0:
+        return legacy_subset_size
+    if subset_ratio <= 0.0 or subset_ratio > 1.0:
+        raise ValueError("%s must be in (0, 1]" % name)
+    if subset_ratio >= 1.0 or total_samples <= 0:
+        return 0
+    return max(1, int(np.ceil(total_samples * subset_ratio)))
+
+
+def _pretrain_val_subset_ratio(args):
+    legacy_ratio = getattr(args, "pretrain_subset_ratio", None)
+    if legacy_ratio is not None:
+        return legacy_ratio
+    return getattr(args, "pretrain_val_subset_ratio", 1.0)
+
+
+def _load_labels_for_paths(data_paths):
+    labels = [load_class_labels(data_path) for data_path in data_paths]
+    if not labels:
+        return np.asarray([], dtype=np.int64)
+    return np.concatenate(labels).astype(np.int64, copy=False)
+
+
+def _balanced_label_indices(labels, subset_size, seed):
+    labels = np.asarray(labels, dtype=np.int64)
+    subset_size = int(subset_size)
+    if subset_size <= 0 or subset_size >= labels.size:
+        return None
+    rng = np.random.default_rng(int(seed))
+    class_indices = []
+    for class_id in np.unique(labels):
+        indices = np.flatnonzero(labels == class_id)
+        rng.shuffle(indices)
+        class_indices.append(indices.tolist())
+
+    selected = []
+    while len(selected) < subset_size:
+        progressed = False
+        for indices in class_indices:
+            if indices and len(selected) < subset_size:
+                selected.append(indices.pop())
+                progressed = True
+        if not progressed:
+            break
+    return sorted(int(index) for index in selected)
+
+
+def _subset_indices_for_split(args, data_paths, split, require_targets):
+    if require_targets:
+        if split == "val":
+            labels = _load_labels_for_paths(data_paths)
+            subset_size = _subset_size_from_ratio(
+                labels.size,
+                getattr(args, "finetune_val_subset_ratio", 1.0),
+                getattr(args, "finetune_val_subset_size", 0),
+                "finetune_val_subset_ratio",
+            )
+        elif split == "test":
+            labels = _load_labels_for_paths(data_paths)
+            subset_size = _subset_size_from_ratio(
+                labels.size,
+                getattr(args, "finetune_test_subset_ratio", 1.0),
+                getattr(args, "finetune_test_subset_size", 0),
+                "finetune_test_subset_ratio",
+            )
+        else:
+            subset_size = 0
+            labels = None
+        if subset_size <= 0:
+            return None
+        return _balanced_label_indices(
+            labels,
+            subset_size,
+            _split_seed(args, split, require_targets),
+        )
+
+    if split != "val":
+        return None
+    total_samples = _total_samples(data_paths, require_targets=False)
+    subset_size = _subset_size_from_ratio(
+        total_samples,
+        _pretrain_val_subset_ratio(args),
+        getattr(args, "pretrain_subset_size", 0),
+        "pretrain_val_subset_ratio",
+    )
+    if subset_size <= 0:
+        return None
+    return _fixed_random_indices(
+        total_samples,
+        subset_size,
+        _split_seed(args, split, require_targets),
+    )
+
+
 def build_dataloaders(args, device, data_dir, data_ids, require_targets):
     data_ids = _resolve_data_ids(data_dir, data_ids)
     dataloaders = {}
@@ -386,6 +510,31 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
         data_paths = split_paths_map[split]
         if len(data_paths) == 0:
             continue
+        subset_indices = _subset_indices_for_split(
+            args,
+            data_paths,
+            split,
+            require_targets,
+        )
+        if subset_indices is not None and is_main_process():
+            if require_targets:
+                print(
+                    "%s split uses fixed class-balanced subset: %d/%d samples."
+                    % (
+                        split,
+                        len(subset_indices),
+                        _total_samples(data_paths, require_targets=True),
+                    )
+                )
+            else:
+                print(
+                    "%s split uses fixed random subset: %d/%d samples."
+                    % (
+                        split,
+                        len(subset_indices),
+                        _total_samples(data_paths, require_targets=False),
+                    )
+                )
 
         uses_parquet = _uses_parquet(data_paths)
         num_workers = args.num_workers
@@ -467,6 +616,7 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
             collate_fn=collate_fn,
             distributed=getattr(args, "distributed", False),
             parquet_cache_row_groups=parquet_cache_row_groups,
+            subset_indices=subset_indices,
             return_metadata=(
                 (not require_targets) and
                 getattr(args, "pretrain_method", "") == "contrastive" and
@@ -755,6 +905,14 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
             args.finetune_batch_size,
             args.eval_batch_size if args.eval_batch_size > 0 else args.finetune_batch_size,
             _stage_batch_size(args, role == "Fine-tuning", split="train"),
+        )
+    )
+    print(
+        "  Fixed subset ratios: pretrain_val=%.4g finetune_val=%.4g finetune_test=%.4g"
+        % (
+            float(_pretrain_val_subset_ratio(args)),
+            float(getattr(args, "finetune_val_subset_ratio", 1.0)),
+            float(getattr(args, "finetune_test_subset_ratio", 1.0)),
         )
     )
     print(

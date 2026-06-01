@@ -27,6 +27,16 @@ def run_core_lines(args):
         "pretrain_batch_size: %d" % args.pretrain_batch_size,
         "finetune_batch_size: %d" % args.finetune_batch_size,
         "eval_batch_size: %d" % int(getattr(args, "eval_batch_size", 0)),
+        "pretrain_val_subset_ratio: %.8g"
+        % float(
+            getattr(args, "pretrain_subset_ratio", None)
+            if getattr(args, "pretrain_subset_ratio", None) is not None
+            else getattr(args, "pretrain_val_subset_ratio", 1.0)
+        ),
+        "finetune_val_subset_ratio: %.8g"
+        % float(getattr(args, "finetune_val_subset_ratio", 1.0)),
+        "finetune_test_subset_ratio: %.8g"
+        % float(getattr(args, "finetune_test_subset_ratio", 1.0)),
         "pretrain_lr: %.8g" % float(getattr(args, "lr", 0.0)),
         "pretrain_weight_decay: %.8g" % float(getattr(args, "weight_decay", 0.0)),
         "pretrain_lr_scheduler: %s" % getattr(args, "lr_scheduler", "none"),

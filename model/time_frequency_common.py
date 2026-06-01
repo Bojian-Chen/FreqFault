@@ -145,7 +145,11 @@ class HarmonicPoPEEncoderLayer(nn.Module):
         return log_freqs, norm_log_freqs, rope_positions
 
     def _pope_bias(self, seq_len, device, dtype):
-        log_freqs, _, _ = self._frequency_coordinates(seq_len, device, dtype)
+        log_freqs, _, _ = self._frequency_coordinates(
+            seq_len,
+            device,
+            dtype,
+        )
         log_ratio = (log_freqs[:, None] - log_freqs[None, :]).abs()
         harmonic_delta = log_ratio.unsqueeze(-1) - self.harmonic_log_ratios.to(
             device=device,

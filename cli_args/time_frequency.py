@@ -37,7 +37,8 @@ def add_time_frequency_arguments(parser):
         help=(
             "time_only/timefreq: intra-patch attention used to aggregate raw "
             "time points. lipm_mhsa uses emb_token self-attention with "
-            "IrregularRoPE; mha uses manual learnable-query multi-head attention."
+            "IrregularRoPE; mha uses additive time encoding plus learnable-query "
+            "multi-head cross-attention."
         ),
     )
     group.add_argument(

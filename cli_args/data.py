@@ -19,7 +19,7 @@ def add_data_arguments(parser):
     group.add_argument(
         "--time_data_normalize",
         choices=["inherit"] + normalize_choices,
-        default="sample_zscore",
+        default="none",
         help=(
             "Time-branch normalization mode. inherit uses --data_normalize."
         ),
@@ -27,7 +27,7 @@ def add_data_arguments(parser):
     group.add_argument(
         "--freq_data_normalize",
         choices=["inherit"] + normalize_choices,
-        default="sample_minmax",
+        default="none",
         help=(
             "Frequency-branch normalization mode. inherit uses --data_normalize."
         ),

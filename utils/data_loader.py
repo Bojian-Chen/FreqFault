@@ -7,6 +7,7 @@ import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
 from torch.utils.data import Dataset
+from torch.utils.data import Subset
 from torch.utils.data.distributed import DistributedSampler
 
 try:
@@ -579,6 +580,10 @@ def _load_labels(data_path):
     return np.asarray(labels)
 
 
+def load_class_labels(data_path):
+    return _labels_to_class_indices(_load_labels(data_path))
+
+
 def infer_num_classes_from_file(data_path):
     metadata = inspect_data_file(data_path, require_targets=False)
     if not metadata["has_targets"]:
@@ -991,7 +996,31 @@ class MultiFileDataset(Dataset):
             dataset.close()
 
 
+class AttributeSubset(Subset):
+    def __getattr__(self, name):
+        return getattr(self.dataset, name)
+
+    def close(self):
+        close = getattr(self.dataset, "close", None)
+        if close is not None:
+            close()
+
+
 def dataset_entries(dataset):
+    if isinstance(dataset, AttributeSubset):
+        entries = dataset_entries(dataset.dataset)
+        remaining = len(dataset)
+        subset_entries = []
+        for entry in entries:
+            samples = min(int(entry["samples"]), remaining)
+            subset_entry = dict(entry)
+            subset_entry["samples"] = samples
+            subset_entries.append(subset_entry)
+            remaining -= samples
+            if remaining <= 0:
+                break
+        return subset_entries
+
     if isinstance(dataset, MultiFileDataset):
         entries = []
         for child_dataset in dataset.datasets:
@@ -1311,6 +1340,7 @@ def build_file_dataloader(data_path, batch_size=64, shuffle=False, num_workers=0
     check_same_shape = dataset_kwargs.pop("check_same_shape", True)
     collate_fn = dataset_kwargs.pop("collate_fn", None)
     distributed = bool(dataset_kwargs.pop("distributed", False))
+    subset_indices = dataset_kwargs.pop("subset_indices", None)
 
     if isinstance(data_path, (list, tuple)):
         dataset = MultiFileDataset(
@@ -1320,6 +1350,9 @@ def build_file_dataloader(data_path, batch_size=64, shuffle=False, num_workers=0
         )
     else:
         dataset = build_dataset(data_path, **dataset_kwargs)
+
+    if subset_indices is not None:
+        dataset = AttributeSubset(dataset, list(subset_indices))
 
     sampler = None
     if distributed:
