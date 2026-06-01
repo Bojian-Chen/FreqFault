@@ -3,11 +3,14 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from model.time_frequency_common import TimeFrequencyFeatureMixin
+from model.time_frequency_common import _augment_spectrum
 from model.time_frequency_common import _flatten_channel_samples
 from model.time_frequency_common import _make_frequency_encoder
 from model.time_frequency_common import _make_dual_classifier
 from model.time_frequency_common import _make_projector
 from model.time_frequency_common import _make_transformer_encoder
+from model.time_frequency_common import _masked_scale_jitter
+from model.time_frequency_common import _masked_time_shift
 from model.time_frequency_common import _mean_channel_features
 from model.time_frequency_common import _single_channel_args
 from model.time_frequency_tokenizers import ContinuousTimeTokenizer
@@ -27,6 +30,14 @@ class TimeFrequencyBackbone(nn.Module, TimeFrequencyFeatureMixin):
         self.use_patch_fft = self.freq_tokenizer_name == "patch_fft"
         self.use_fft_patch_conv = self.freq_tokenizer_name == "fft_patch_conv"
         self.use_model_fft = self.use_patch_fft or self.use_fft_patch_conv
+        self.shift_ratio = float(args.augment_shift_ratio)
+        self.scale_std = float(args.augment_scale_std)
+        self.time_self_contrast_weight = float(
+            getattr(args, "time_self_contrast_weight", 0.0)
+        )
+        self.freq_self_contrast_weight = float(
+            getattr(args, "freq_self_contrast_weight", 0.0)
+        )
 
         branch_args = _single_channel_args(args)
         self.time_tokenizer = ContinuousTimeTokenizer(branch_args)
@@ -132,4 +143,73 @@ class TimeFrequencyBackbone(nn.Module, TimeFrequencyFeatureMixin):
             freq_feature = self.encode_frequency_feature(freq_x, freq_mask=freq_mask)
         z_time = self.time_projector(time_feature)
         z_freq = self.freq_projector(freq_feature)
-        return F.normalize(z_time, dim=1), F.normalize(z_freq, dim=1)
+        output = {
+            "cross": (F.normalize(z_time, dim=1), F.normalize(z_freq, dim=1)),
+        }
+
+        if self.time_self_contrast_weight > 0:
+            time_shift1 = _masked_time_shift(
+                time_x,
+                time_mask=time_mask,
+                shift_ratio=self.shift_ratio,
+            )
+            time_shift2 = _masked_time_shift(
+                time_x,
+                time_mask=time_mask,
+                shift_ratio=self.shift_ratio,
+            )
+            time_feature1 = self.encode_time_feature(time_shift1, time_mask=time_mask)
+            time_feature2 = self.encode_time_feature(time_shift2, time_mask=time_mask)
+            output["time_self"] = (
+                F.normalize(time_feature1, dim=1),
+                F.normalize(time_feature2, dim=1),
+            )
+
+        if self.freq_self_contrast_weight > 0:
+            if self.use_model_fft:
+                freq_scale1 = _masked_scale_jitter(
+                    time_x,
+                    data_mask=time_mask,
+                    scale_std=self.scale_std,
+                    jitter_std=0.0,
+                )
+                freq_scale2 = _masked_scale_jitter(
+                    time_x,
+                    data_mask=time_mask,
+                    scale_std=self.scale_std,
+                    jitter_std=0.0,
+                )
+                freq_feature1 = self.encode_patch_frequency_feature(
+                    freq_scale1,
+                    time_mask=time_mask,
+                )
+                freq_feature2 = self.encode_patch_frequency_feature(
+                    freq_scale2,
+                    time_mask=time_mask,
+                )
+            else:
+                freq_scale1 = _augment_spectrum(
+                    freq_x,
+                    freq_mask=freq_mask,
+                    scale_std=self.scale_std,
+                    bin_dropout=0.0,
+                )
+                freq_scale2 = _augment_spectrum(
+                    freq_x,
+                    freq_mask=freq_mask,
+                    scale_std=self.scale_std,
+                    bin_dropout=0.0,
+                )
+                freq_feature1 = self.encode_frequency_feature(
+                    freq_scale1,
+                    freq_mask=freq_mask,
+                )
+                freq_feature2 = self.encode_frequency_feature(
+                    freq_scale2,
+                    freq_mask=freq_mask,
+                )
+            output["freq_self"] = (
+                F.normalize(freq_feature1, dim=1),
+                F.normalize(freq_feature2, dim=1),
+            )
+        return output

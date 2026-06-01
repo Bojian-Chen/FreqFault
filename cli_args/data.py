@@ -52,7 +52,7 @@ def add_data_arguments(parser):
     group.add_argument(
         "--augment_jitter_std",
         type=float,
-        default=0.01,
+        default=0.1,
         help="Train augmentation and single-modal contrastive views: Gaussian noise std.",
     )
     group.add_argument(
@@ -64,7 +64,7 @@ def add_data_arguments(parser):
     group.add_argument(
         "--augment_shift_ratio",
         type=float,
-        default=0.05,
+        default=0.1,
         help="Train augmentation and time_only contrastive views: max time shift ratio.",
     )
     group.add_argument(

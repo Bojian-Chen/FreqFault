@@ -29,6 +29,24 @@ def add_pretraining_arguments(parser):
         ),
     )
     group.add_argument(
+        "--time_self_contrast_weight",
+        type=float,
+        default=1.0,
+        help=(
+            "timefreq contrastive only: weight for time-branch self-contrast "
+            "using time-shift views. Use 0 to disable."
+        ),
+    )
+    group.add_argument(
+        "--freq_self_contrast_weight",
+        type=float,
+        default=1.0,
+        help=(
+            "timefreq contrastive only: weight for frequency-branch self-contrast "
+            "using scale views. Use 0 to disable."
+        ),
+    )
+    group.add_argument(
         "--pretrain_method",
         choices=["mae", "contrastive", "contrastcluster", "time_fft_recon"],
         default="contrastive",
@@ -72,4 +90,3 @@ def add_pretraining_arguments(parser):
         default=4,
         help="MAE only: number of decoder attention heads.",
     )
-

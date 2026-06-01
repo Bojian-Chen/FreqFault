@@ -28,7 +28,7 @@ def add_optimization_arguments(parser):
     group.add_argument(
         "--finetune_val_subset_ratio",
         type=float,
-        default=0.2,
+        default=0.5,
         help=(
             "Use a fixed class-balanced fraction of validation samples during "
             "fine-tuning. Values in (0, 1) select a subset; 1.0 uses all samples."

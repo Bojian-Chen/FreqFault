@@ -51,6 +51,10 @@ def run_core_lines(args):
         "contrastive_projection_dim: %d" % args.contrastive_projection_dim,
         "contrastive_diff_sr_negatives: %s"
         % bool(getattr(args, "contrastive_diff_sr_negatives", False)),
+        "time_self_contrast_weight: %.8g"
+        % float(getattr(args, "time_self_contrast_weight", 0.0)),
+        "freq_self_contrast_weight: %.8g"
+        % float(getattr(args, "freq_self_contrast_weight", 0.0)),
         "time_fft_recon_bins: %d" % int(getattr(args, "time_fft_recon_bins", 0)),
         "window_seconds: %.8g" % args.window_seconds,
     ]

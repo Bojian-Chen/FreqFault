@@ -78,6 +78,10 @@ def apply_model_config(args):
 def configure_model_arch(args):
     if args.pretrain_method == "contrastive" and args.contrastive_projection_dim <= 0:
         raise ValueError("contrastive_projection_dim must be > 0 for contrastive pretraining")
+    if float(getattr(args, "time_self_contrast_weight", 0.0)) < 0:
+        raise ValueError("time_self_contrast_weight must be >= 0")
+    if float(getattr(args, "freq_self_contrast_weight", 0.0)) < 0:
+        raise ValueError("freq_self_contrast_weight must be >= 0")
     if args.pretrain_method == "contrastcluster" and args.model_arch != "TF-ProFM":
         raise ValueError("contrastcluster pretraining is only supported for TF-ProFM")
     if args.pretrain_method == "time_fft_recon":
@@ -928,6 +932,14 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
             args.gradient_clip_val,
         )
     )
+    if args.model_arch == "timefreq" and args.pretrain_method == "contrastive":
+        print(
+            "  Branch self contrast: time_shift_weight=%.4g freq_scale_weight=%.4g"
+            % (
+                float(getattr(args, "time_self_contrast_weight", 0.0)),
+                float(getattr(args, "freq_self_contrast_weight", 0.0)),
+            )
+        )
     if role == "Fine-tuning":
         init_text = init_checkpoint if init_checkpoint else "random initialization"
         print("  Init: %s" % init_text)

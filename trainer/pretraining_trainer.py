@@ -188,19 +188,32 @@ def _compute_loss(args, model, criterion, x, sample_rate=None):
             instance2 = torch.cat(dist_nn.all_gather(instance2), dim=0)
         return criterion(cluster1, instance1, cluster2, instance2)
 
-    if is_distributed():
-        z1, z2 = model(x)
-    else:
-        z1, z2 = model.cl_pretrain(x)
-    if is_distributed():
-        z1 = _all_gather_variable_first_dim(z1, differentiable=True)
-        z2 = _all_gather_variable_first_dim(z2, differentiable=True)
-        if sample_rate is not None:
-            sample_rate = _all_gather_variable_first_dim(
-                sample_rate.view(-1, 1),
-                differentiable=False,
-            ).view(-1)
-    return criterion(z1, z2, sample_rate=sample_rate)
+    output = model(x) if is_distributed() else model.cl_pretrain(x)
+
+    if is_distributed() and sample_rate is not None:
+        sample_rate = _all_gather_variable_first_dim(
+            sample_rate.view(-1, 1),
+            differentiable=False,
+        ).view(-1)
+
+    def contrastive_pair_loss(pair):
+        z1, z2 = pair
+        if is_distributed():
+            z1 = _all_gather_variable_first_dim(z1, differentiable=True)
+            z2 = _all_gather_variable_first_dim(z2, differentiable=True)
+        return criterion(z1, z2, sample_rate=sample_rate)
+
+    if not isinstance(output, dict):
+        return contrastive_pair_loss(output)
+
+    loss = contrastive_pair_loss(output["cross"])
+    time_weight = float(getattr(args, "time_self_contrast_weight", 0.0))
+    freq_weight = float(getattr(args, "freq_self_contrast_weight", 0.0))
+    if time_weight > 0 and "time_self" in output:
+        loss = loss + time_weight * contrastive_pair_loss(output["time_self"])
+    if freq_weight > 0 and "freq_self" in output:
+        loss = loss + freq_weight * contrastive_pair_loss(output["freq_self"])
+    return loss
 
 
 def _effective_steps(loader, limit):
