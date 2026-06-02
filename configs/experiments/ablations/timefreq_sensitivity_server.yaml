@@ -1,0 +1,112 @@
+# One-factor-at-a-time sensitivity runs for selecting time-frequency parameters.
+# Run with:
+#   python main.py --sweep_config configs/experiments/ablations/timefreq_sensitivity_server.yaml
+#
+# This file intentionally uses manual experiments instead of a matrix. Each run
+# changes one parameter from the server baseline, so the result is easier to
+# attribute.
+
+base_config: ../../base_configs/base_timefreq_server.yaml
+
+# Sensitivity runs are usually used for parameter selection, so the defaults
+# below keep them cheaper than final ablations. Increase/remove these values
+# once the candidate range is narrowed.
+base:
+  pretrain_epochs: 3
+  finetune_epochs: 80
+  pretrain_train_subset_ratio: 0.2
+  pretrain_val_subset_ratio: 0.1
+
+experiments:
+  - name: sens_base
+    overrides: {}
+
+  # Harmonic matching width in log-ratio space.
+  - name: sens_pope_sigma_0p04
+    overrides:
+      freq_pope_sigma: 0.04
+
+  - name: sens_pope_sigma_0p08
+    overrides:
+      freq_pope_sigma: 0.08
+
+  - name: sens_pope_sigma_0p12
+    overrides:
+      freq_pope_sigma: 0.12
+
+  - name: sens_pope_sigma_0p16
+    overrides:
+      freq_pope_sigma: 0.16
+
+  # Frequency RoPE base. Smaller values rotate faster across log-frequency.
+  - name: sens_rope_base_100
+    overrides:
+      freq_rope_base: 100.0
+
+  - name: sens_rope_base_1000
+    overrides:
+      freq_rope_base: 1000.0
+
+  - name: sens_rope_base_10000
+    overrides:
+      freq_rope_base: 10000.0
+
+  # Number of non-DC FFT bins kept as transformer tokens.
+  - name: sens_freq_bins_512
+    overrides:
+      freq_max_bins: 512
+
+  - name: sens_freq_bins_600
+    overrides:
+      freq_max_bins: 600
+
+  - name: sens_freq_bins_1024
+    overrides:
+      freq_max_bins: 1024
+
+  # Time patch duration. Shorter patches increase token count and memory.
+  - name: sens_time_patch_0p003125
+    overrides:
+      time_patch_seconds: 0.003125
+
+  - name: sens_time_patch_0p00625
+    overrides:
+      time_patch_seconds: 0.00625
+
+  - name: sens_time_patch_0p0125
+    overrides:
+      time_patch_seconds: 0.0125
+
+  # Branch self-contrast loss weights. Keep time/frequency weights tied here.
+  - name: sens_self_contrast_0p25
+    overrides:
+      time_self_contrast_weight: 0.25
+      freq_self_contrast_weight: 0.25
+
+  - name: sens_self_contrast_0p5
+    overrides:
+      time_self_contrast_weight: 0.5
+      freq_self_contrast_weight: 0.5
+
+  - name: sens_self_contrast_1p0
+    overrides:
+      time_self_contrast_weight: 1.0
+      freq_self_contrast_weight: 1.0
+
+  - name: sens_self_contrast_2p0
+    overrides:
+      time_self_contrast_weight: 2.0
+      freq_self_contrast_weight: 2.0
+
+  # NT-Xent temperature for all contrastive terms.
+  - name: sens_temp_0p05
+    overrides:
+      contrastive_temperature: 0.05
+
+  - name: sens_temp_0p07
+    overrides:
+      contrastive_temperature: 0.07
+
+  - name: sens_temp_0p10
+    overrides:
+      contrastive_temperature: 0.10

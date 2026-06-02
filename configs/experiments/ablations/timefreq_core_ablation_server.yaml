@@ -1,0 +1,56 @@
+# Core ablations for the current time-frequency method on the server setup.
+# Run with:
+#   python main.py --sweep_config configs/experiments/ablations/timefreq_core_ablation_server.yaml
+#
+# Baseline comes from:
+#   configs/base_configs/base_timefreq_server.yaml
+#
+# The base method is:
+# - no data normalization
+# - time MHA tokenizer
+# - global_fft
+# - harmonic PoPE
+# - high-frequency tail stats
+# - time/frequency branch self-contrast enabled
+
+base_config: ../../base_configs/base_timefreq_server.yaml
+
+# Optional quick debug settings. Uncomment when checking the sweep mechanics.
+# base:
+#   pretrain_epochs: 1
+#   finetune_epochs: 1
+#   pretrain_train_subset_ratio: 0.01
+#   pretrain_val_subset_ratio: 0.01
+
+experiments:
+  - name: ab_base
+    overrides: {}
+
+  - name: ab_no_freq_tail
+    overrides:
+      freq_tail_stats: false
+
+  - name: ab_no_harmonic_pope
+    overrides:
+      freq_position_encoding: additive_log_sincos
+
+  - name: ab_no_freq_position
+    overrides:
+      freq_position_encoding: none
+
+  - name: ab_no_time_self_contrast
+    overrides:
+      time_self_contrast_weight: 0.0
+
+  - name: ab_no_freq_self_contrast
+    overrides:
+      freq_self_contrast_weight: 0.0
+
+  - name: ab_no_branch_self_contrast
+    overrides:
+      time_self_contrast_weight: 0.0
+      freq_self_contrast_weight: 0.0
+
+  - name: ab_lipm_time_patch
+    overrides:
+      time_patch_attention: lipm_mhsa

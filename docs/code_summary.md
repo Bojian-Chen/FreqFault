@@ -509,20 +509,17 @@ output_dir/
   unifault/
 ```
 
-run name 包含核心超参数：
+run 目录使用短 `run_name` 前缀和短 hash，详细超参数保存在
+`args.yaml` 和 `run_info.txt`：
 
 ```text
-time_only -> tp{time_patch_seconds}
-freq_only -> fb{freq_max_bins}
-timefreq  -> tp{time_patch_seconds}_fb{freq_max_bins}
-stft_vit  -> sw{stft_window_seconds}_ss{stft_stride_seconds}_sb{num_bands}
-unifault  -> len{unifault_resample_len}
+{run_name_or_sweep_name}-{hash}
 ```
 
 示例：
 
 ```text
-log/TPFFT/timefreq/all_timefreq_tiny_tp0.005_fb600_pre_A_ft_B_YYYYMMDD_HHMMSS
+log/timefreq/timefreq_default-1a2b3c4d/
 ```
 
 每个 run 会保存：
@@ -608,9 +605,11 @@ mae only:
 TPFFT：
 
 ```text
---time_patch_seconds 0.005
---time_patch_attention lipm_mhsa
+--time_patch_seconds 0.00625
+--time_patch_attention mha
 --freq_max_bins 600
+--freq_tail_stats true
+--freq_position_encoding harmonic_pope
 --freq_patch_size 16
 --freq_bin_dropout 0.05
 --time_transformer_layers 4

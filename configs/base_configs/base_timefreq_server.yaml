@@ -1,8 +1,8 @@
 # Base config for time-frequency experiments.
 # Use with:
-#   python main.py --config configs/base_timefreq.yaml
+#   python main.py --config configs/base_configs/base_timefreq_server.yaml
 # or as a sweep base_config:
-#   base_config: configs/base_timefreq.yaml
+#   base_config: configs/base_configs/base_timefreq_server.yaml
 
 stage: all
 model_arch: timefreq

@@ -28,6 +28,7 @@ Keep `main.py` focused on run-level choices that users usually need to see
 immediately:
 
 - `--config`
+- `--sweep_config`
 - `--stage`
 - `--model_arch`
 - `--pretrain_data_dir`
@@ -78,11 +79,63 @@ and scripts are updated together.
 ## Config Loading Contract
 
 `parse_args()` first builds the full parser, reads `--config`, loads YAML
-defaults with `utils.config.load_yaml_config`, filters unknown keys, and then
-sets parser defaults before the final parse.
+defaults, recursively resolves optional `base_config` entries relative to the
+current config file, filters unknown keys, and then sets parser defaults before
+the final parse.
+
+`--config` is for one run. `--sweep_config` is for multiple sequential runs.
+Sweep files may contain:
+
+- `base_config`: shared config file, resolved relative to the sweep file.
+- `base`: shared overrides for every run in the sweep.
+- `experiments` or `runs`: manually named run overrides.
+- `matrix`: Cartesian product of parameter choices.
+
+If both `experiments` and `matrix` are present, manually listed experiments run
+first, followed by matrix-expanded experiments.
 
 Because of this, every CLI argument must be registered before `parse_args()`
 loads config defaults. Avoid late argument registration outside `build_parser()`.
+
+## Config Directory Layout
+
+Keep reusable configs under `configs/`:
+
+```text
+configs/base_configs/              shared full base configs
+configs/experiments/single_runs/   one-run configs using base_config
+configs/experiments/sweeps/        multi-run sweep configs
+configs/experiments/ablations/     ablation sweep configs
+```
+
+Single-run experiment configs should usually contain only:
+
+```yaml
+base_config: ../../base_configs/base_timefreq.yaml
+run_name: timefreq_default
+```
+
+Server-specific paths and device lists belong in `*_server.yaml` base configs.
+For multi-GPU YAML configs, keep `devices` as a comma-separated string such as
+`"0,1,2,3"`.
+
+## Logging Layout
+
+The default output root is now `log`, not `log/TPFFT`. Runs are grouped by
+architecture:
+
+```text
+log/timefreq/<run_name>-<hash>/
+  args.yaml
+  run_info.txt
+  pretrain/
+  finetune/
+```
+
+`--run_name` is a short human-readable prefix. In sweeps, the experiment
+`name` is used as the prefix when `run_name` is empty. Full data IDs and detailed
+arguments should live in `args.yaml` and `run_info.txt`, not in the directory
+name.
 
 ## Validation Commands
 

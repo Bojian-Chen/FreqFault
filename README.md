@@ -36,6 +36,42 @@ TF-ProFM                               -> ResampleLength(tf_profm_input_len=2048
 
 ## 基本用法
 
+推荐优先使用 `configs/` 下的 YAML 配置：
+
+```bash
+python main.py --config configs/experiments/single_runs/timefreq_default.yaml
+python main.py --config configs/experiments/single_runs/unifault_default.yaml
+python main.py --config configs/experiments/single_runs/tf_profm_default.yaml
+```
+
+配置文件支持 `base_config` 继承。单次实验配置通常只需要写：
+
+```yaml
+base_config: ../../base_configs/base_timefreq.yaml
+run_name: timefreq_default
+```
+
+如果要一条命令顺序跑多个实验，使用 `--sweep_config`：
+
+```bash
+python main.py --sweep_config configs/experiments/sweeps/timefreq_sweep.yaml
+```
+
+Sweep YAML 可以同时使用手写实验和矩阵展开：
+
+```yaml
+base_config: ../single_runs/timefreq_default.yaml
+
+experiments:
+  - name: no_tail_stats
+    overrides:
+      freq_tail_stats: false
+
+matrix:
+  lr: [0.001, 0.002]
+  freq_position_encoding: [harmonic_pope, additive_log_sincos]
+```
+
 ```bash
 python main.py \
   --stage all \
@@ -89,6 +125,7 @@ python main.py --model_arch time_only --devices 1
 
 ```text
 --config
+--sweep_config
 --stage
 --model_arch
 --pretrain_data_dir
@@ -146,7 +183,10 @@ time_only/timefreq:
 freq_only/timefreq:
   --time_frequency_embed_dim
   --time_frequency_heads
+  --freq_tokenizer
   --freq_max_bins
+  --freq_tail_stats
+  --freq_position_encoding
   --freq_transformer_layers
 
 freq_only/stft_vit contrastive augmentation:
@@ -174,6 +214,17 @@ contrastive only:
   --contrastive_projection_dim
   --contrastive_temperature
   --contrastive_diff_sr_negatives
+  --time_self_contrast_weight
+  --freq_self_contrast_weight
+
+subset/debug:
+  --pretrain_train_subset_ratio
+  --pretrain_val_subset_ratio
+  --finetune_val_subset_ratio
+  --finetune_test_subset_ratio
+  --limit_train_batches
+  --limit_val_batches
+  --limit_test_batches
 
 time_fft_recon only:
   --time_fft_recon_bins
@@ -186,6 +237,9 @@ mae only:
 
 train data augmentation:
   --data_normalize
+  --time_data_normalize
+  --freq_fft_source_normalize
+  --freq_data_normalize
   --augment_methods
   --augment_jitter_std
   --augment_scale_std
@@ -201,9 +255,12 @@ train data augmentation:
 --unifault_patch_size 64
 --time_frequency_embed_dim 0
 --time_frequency_heads 0
---time_patch_seconds 0.005
+--time_patch_seconds 0.00625
 --time_patch_attention {lipm_mhsa,mha}
+--freq_tokenizer {global_fft,patch_fft,fft_patch_conv}
 --freq_max_bins 600
+--freq_tail_stats true
+--freq_position_encoding {harmonic_pope,additive_log_sincos,none}
 --freq_bin_dropout 0.05
 --time_transformer_layers 4
 --freq_transformer_layers 4
@@ -223,6 +280,12 @@ train data augmentation:
 --contrastive_projection_dim 64
 --contrastive_temperature 0.07
 --contrastive_diff_sr_negatives false
+--time_self_contrast_weight 1.0
+--freq_self_contrast_weight 1.0
+--pretrain_train_subset_ratio 1.0
+--pretrain_val_subset_ratio 1.0
+--finetune_val_subset_ratio 0.5
+--finetune_test_subset_ratio 1.0
 ```
 
 `--contrastive_projection_dim 0` 表示使用 `model_size` 对应的默认值。  
@@ -230,9 +293,13 @@ train data augmentation:
 推断采样率，只把 batch 内采样率不同的样本作为负样本；默认关闭，保持标准
 batch 内全负样本行为。该功能依赖 batch 中存在 `raw_len` metadata；多通道
 contrastive 预训练时会按通道展开到 `[B*C]`。  
-`--time_fft_recon_bins 0` 表示按训练集最大原始窗口长度推断完整 log1p(abs(rFFT) / length) magnitude 长度，并对短样本右侧 padding；设为正数时使用该固定长度对齐。  
+`--time_fft_recon_bins 0` 表示按训练集最大原始窗口长度推断完整
+`abs(rFFT) / length` magnitude 长度，并对短样本右侧 padding；设为正数时使用该固定长度对齐。  
 `--freq_max_bins` 表示 `freq_only/timefreq` 保留前 N 个非 DC FFT bins；0Hz/DC
 bin 总是丢弃。
+`--freq_tail_stats` 打开后，`timefreq + global_fft` 会把被 `freq_max_bins`
+截断掉的高频 bins 统计成 `[tail_ratio, mean, std, max, rms]`，通过带
+LayerNorm 的 gated residual 加到频域 feature；该统计不参与频域分支自身对比。
 
 ## Parquet 读取优化
 
@@ -277,6 +344,38 @@ contrastcluster:
 `timefreq` 的预训练目标是同一样本时域/频域特征跨模态对齐，因此不支持
 `--pretrain_method mae`；做 MAE 消融时使用 `time_only` 或 `freq_only`。
 
+## 配置与日志目录
+
+配置目录约定：
+
+```text
+configs/base_configs/              共享基础配置
+configs/experiments/single_runs/   单次正常实验
+configs/experiments/sweeps/        多实验 sweep
+configs/experiments/ablations/     消融实验配置
+```
+
+多卡 YAML 中 `devices` 要写成字符串：
+
+```yaml
+devices: "0,1,2,3"
+```
+
+不要写成 list，因为代码按逗号分隔字符串解析。
+
+日志默认写到 `log`，并按模型架构分组：
+
+```text
+log/timefreq/<run_name>-<hash>/
+  args.yaml
+  run_info.txt
+  pretrain/
+  finetune/
+```
+
+`--run_name` 或 sweep 中的 `name` 只作为短目录前缀；完整参数、数据集列表和
+checkpoint 信息保存在 `args.yaml` 与 `run_info.txt`。
+
 ## 预训练正样本
 
 ```text
@@ -288,6 +387,7 @@ freq_only:
 
 timefreq:
   same-sample time feature <-> freq feature
+  plus optional time-shift self contrast and frequency-scale self contrast
 
 stft_vit:
   stft augment view1 <-> stft augment view2
