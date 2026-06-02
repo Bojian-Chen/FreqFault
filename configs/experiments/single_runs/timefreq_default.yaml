@@ -4,4 +4,4 @@
 
 base_config: ../../base_configs/base_timefreq.yaml
 
-run_name: 
+run_name: timefreq_default

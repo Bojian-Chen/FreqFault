@@ -16,15 +16,13 @@
 base_config: ../../base_configs/base_timefreq_server.yaml
 
 # Optional quick debug settings. Uncomment when checking the sweep mechanics.
-# base:
-#   pretrain_epochs: 1
-#   finetune_epochs: 1
-#   pretrain_train_subset_ratio: 0.01
-#   pretrain_val_subset_ratio: 0.01
+base:
+    time_data_normalize: sample_minmax
+    freq_data_normalize: sample_minmax
 
 experiments:
-  - name: ab_base
-    overrides: {}
+  # - name: ab_base
+  #   overrides: {}
 
   - name: ab_no_freq_tail
     overrides:
@@ -51,6 +49,6 @@ experiments:
       time_self_contrast_weight: 0.0
       freq_self_contrast_weight: 0.0
 
-  - name: ab_lipm_time_patch
-    overrides:
-      time_patch_attention: lipm_mhsa
+  # - name: ab_lipm_time_patch
+  #   overrides:
+  #     time_patch_attention: lipm_mhsa

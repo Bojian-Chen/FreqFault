@@ -1,34 +1,48 @@
 # Base config for UniFault experiments.
 # Use with:
 #   python main.py --config configs/base_configs/base_unifault.yaml
-# or as a sweep base_config.
+# or as a sweep base_config:
+#   base_config: configs/base_configs/base_unifault.yaml
 
 stage: all
 model_arch: unifault
-model_size: tiny
+model_size: small
 
 pretrain_data_dir: /home/xyc3090/data1/PHMFD-data-prepocessing/Process_data/
 finetune_data_dir: /home/xyc3090/data1/PHMFD-data-prepocessing/Process_data/
 pretrain_data_ids:
   - CWRU
   - FEMTO
+  - XJTUSY
+  - KAIST1
+  - KAIST2
+  - KAIST3
+  - MFPT
   - HITSM_SpectraQuest
   - HITSM_self_built
+  - TORINO
+  - HUST_Bearing
+  - HUST_Motor
+  - MCC5-THU-Gearbox
+
 finetune_data_ids:
   - PU
   - SEU_Bearing
   - SEU_Gear
   - HUST_Gearbox
+  - WT
   - MCC5-THU-Motor
-  - M01
-  - M02
-  - M03
 
 data_normalize: none
-augment_methods: []
-augment_jitter_std: 0.01
-augment_scale_std: 0.1
-augment_shift_ratio: 0.1
+time_data_normalize: none
+freq_fft_source_normalize: none
+freq_data_normalize: none
+augment_methods:
+  - scale
+  - shift
+augment_jitter_std: 0.1
+augment_scale_std: 0.2
+augment_shift_ratio: 0.2
 augment_probability: 0.5
 
 unifault_resample_len: 1024
@@ -42,13 +56,13 @@ contrastive_temperature: 0.07
 contrastive_diff_sr_negatives: false
 
 pretrain_train_subset_ratio: 1.0
-pretrain_val_subset_ratio: 1.0
+pretrain_val_subset_ratio: 0.2
 finetune_val_subset_ratio: 0.5
 finetune_test_subset_ratio: 1.0
 
 pretrain_batch_size: 128
 finetune_batch_size: 64
-eval_batch_size: 512
+eval_batch_size: 128
 pretrain_epochs: 5
 finetune_epochs: 200
 
@@ -66,7 +80,18 @@ num_workers: 4
 parquet_num_workers: 2
 parquet_cache_row_groups: 2
 
+seed: 42
+device: auto
 precision: fp32
 devices: ""
+master_addr: 127.0.0.1
+master_port: 29500
+limit_train_batches: 0
+limit_val_batches: 0
+limit_test_batches: 0
+pretrained_path: ""
+pretrained_run: ""
+pretrained_checkpoint: best
+run_name: ""
 output_dir: log
 save_logs: true

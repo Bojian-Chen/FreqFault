@@ -1,16 +1,14 @@
-# Time-frequency multi-run sweep.
+# Data normalization ablation for the server time-frequency setup.
 # Run with:
-#   python main.py --sweep_config configs/experiments/sweeps/timefreq_sweep.yaml
+#   python main.py --sweep_config configs/experiments/ablations/timefreq_data_norm_ablation_server.yaml
 #
-# This file uses both modes:
-# - experiments: manually named one-off runs
-# - matrix: automatic Cartesian product runs
+# Each experiment changes only the time/frequency normalization path.
 
 base_config: ../../base_configs/base_timefreq_server.yaml
 
 # base:
-#   # Keep this sweep manageable for trial runs. Override from CLI if needed:
-#   #   python main.py --sweep_config configs/experiments/sweeps/timefreq_sweep.yaml --pretrain_epochs 5
+#   # Keep this ablation manageable for trial runs. Override from CLI if needed:
+#   #   python main.py --sweep_config configs/experiments/ablations/timefreq_data_norm_ablation_server.yaml --pretrain_epochs 5
 #   pretrain_epochs: 3
 #   finetune_epochs: 80
 #   pretrain_train_subset_ratio: 0.1
@@ -34,11 +32,3 @@ experiments:
   - name: base_sample_zscore_time
     overrides:
       time_data_normalize: sample_zscore
-
-
-
-
-
-# matrix:
-#   lr: [0.001, 0.002]
-#   freq_position_encoding: [harmonic_pope, additive_log_sincos]
