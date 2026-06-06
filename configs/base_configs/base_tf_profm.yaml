@@ -33,7 +33,7 @@ finetune_data_ids:
   - MCC5-THU-Motor
 
 data_normalize: none
-time_data_normalize: none
+time_data_normalize: sample_zscore
 freq_fft_source_normalize: none
 freq_data_normalize: none
 augment_methods: []
@@ -42,6 +42,9 @@ augment_scale_std: 0.1
 augment_shift_ratio: 0.1
 augment_probability: 0.5
 
+# TF-ProFM length handling:
+# - L < tf_profm_input_len: resample to this length
+# - L > tf_profm_input_len: truncate to the first this many points
 tf_profm_input_len: 2048
 unifault_resample_len: 2048
 tf_profm_patch_len: 256
@@ -70,15 +73,15 @@ pretrain_val_subset_ratio: 0.2
 finetune_val_subset_ratio: 0.5
 finetune_test_subset_ratio: 1.0
 
-pretrain_batch_size: 128
-finetune_batch_size: 64
+pretrain_batch_size: 1024
+finetune_batch_size: 32
 eval_batch_size: 128
-pretrain_epochs: 5
-finetune_epochs: 200
+pretrain_epochs: 20
+finetune_epochs: 300
 
-lr: 0.001
+lr: 0.0005
 weight_decay: 0.00001
-finetune_lr: 0.001
+finetune_lr: 0.0005
 finetune_weight_decay: 0.00001
 lr_scheduler: cosine_warmup
 warmup_ratio: 0.1

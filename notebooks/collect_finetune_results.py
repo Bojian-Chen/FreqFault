@@ -9,6 +9,7 @@ Examples:
 
 import argparse
 import csv
+import math
 import re
 from pathlib import Path
 
@@ -43,14 +44,14 @@ def parse_args():
     parser.add_argument("--log_root", default="log", help="Log root directory.")
     parser.add_argument(
         "--model_arch",
-        default="timefreq",
-        help="Model arch folder to search. Use 'all' to search all arch folders.",
+        default="unifault",
+        help="timefreq,TF_ProFM, unifault,Model arch folder to search. Use 'all' to search all arch folders.",
     )
     parser.add_argument(
         "--run_names",
         nargs="*",
-        default=[],
-        help="Run names/prefixes/fragments to include. Empty means all matched runs.",
+        default=["unifault_default"],
+        help="timefreq,tf_profm, unifault, Run names/prefixes/fragments to include. Empty means all matched runs.",
     )
     parser.add_argument(
         "--match_mode",
@@ -62,6 +63,19 @@ def parse_args():
         "--no_legacy_tpfft",
         action="store_true",
         help="Do not also search log/TPFFT for old runs.",
+    )
+    parser.add_argument(
+        "--dataset_stats",
+        action="store_true",
+        help=(
+            "Also print per-dataset mean/std/variance over the matched runs. "
+            "Disabled by default."
+        ),
+    )
+    parser.add_argument(
+        "--dataset_stats_csv",
+        default="",
+        help="Optional CSV output path for --dataset_stats rows.",
     )
     parser.add_argument("--csv", default="", help="Optional CSV output path.")
     return parser.parse_args()
@@ -202,6 +216,22 @@ def mean(values):
     return sum(nums) / len(nums) if nums else ""
 
 
+def numeric_values(values):
+    return [float(value) for value in values if value != ""]
+
+
+def sample_variance(nums):
+    if len(nums) < 2:
+        return ""
+    avg = sum(nums) / len(nums)
+    return sum((value - avg) ** 2 for value in nums) / (len(nums) - 1)
+
+
+def sample_std(nums):
+    var = sample_variance(nums)
+    return math.sqrt(var) if var != "" else ""
+
+
 def summarize(rows):
     grouped = {}
     for row in rows:
@@ -220,6 +250,37 @@ def summarize(rows):
             }
         )
     summary.sort(key=lambda row: row["mean_test_macro_f1"] or -1, reverse=True)
+    return summary
+
+
+def summarize_by_dataset(rows):
+    grouped = {}
+    for row in rows:
+        grouped.setdefault(row["dataset"], []).append(row)
+
+    summary = []
+    for dataset, dataset_rows in grouped.items():
+        test_f1 = numeric_values(row["test_macro_f1"] for row in dataset_rows)
+        test_acc = numeric_values(row["test_accuracy"] for row in dataset_rows)
+        val_f1 = numeric_values(row["best_val_macro_f1"] for row in dataset_rows)
+        summary.append(
+            {
+                "dataset": dataset,
+                "runs": len(dataset_rows),
+                "mean_test_macro_f1": mean(row["test_macro_f1"] for row in dataset_rows),
+                "std_test_macro_f1": sample_std(test_f1),
+                "var_test_macro_f1": sample_variance(test_f1),
+                "mean_test_accuracy": mean(row["test_accuracy"] for row in dataset_rows),
+                "std_test_accuracy": sample_std(test_acc),
+                "var_test_accuracy": sample_variance(test_acc),
+                "mean_best_val_macro_f1": mean(
+                    row["best_val_macro_f1"] for row in dataset_rows
+                ),
+                "std_best_val_macro_f1": sample_std(val_f1),
+                "var_best_val_macro_f1": sample_variance(val_f1),
+            }
+        )
+    summary.sort(key=lambda row: row["dataset"])
     return summary
 
 
@@ -297,6 +358,31 @@ def main():
             "run_dir",
         ],
     )
+
+    if args.dataset_stats:
+        dataset_stats = summarize_by_dataset(rows)
+        print()
+        print("Per-dataset mean/std/variance over matched runs:")
+        print_table(
+            dataset_stats,
+            [
+                "dataset",
+                "runs",
+                "mean_test_macro_f1",
+                "std_test_macro_f1",
+                "var_test_macro_f1",
+                "mean_test_accuracy",
+                "std_test_accuracy",
+                "var_test_accuracy",
+                "mean_best_val_macro_f1",
+                "std_best_val_macro_f1",
+                "var_best_val_macro_f1",
+            ],
+        )
+        if args.dataset_stats_csv:
+            write_csv(args.dataset_stats_csv, dataset_stats)
+            print()
+            print("Saved dataset stats CSV: %s" % args.dataset_stats_csv)
 
     if args.csv:
         write_csv(args.csv, rows)

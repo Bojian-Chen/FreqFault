@@ -34,7 +34,7 @@ finetune_data_ids:
   - MCC5-THU-Motor
 
 data_normalize: none
-time_data_normalize: none
+time_data_normalize: sample_minmax
 freq_fft_source_normalize: none
 freq_data_normalize: none
 augment_methods:

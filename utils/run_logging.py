@@ -26,6 +26,7 @@ def run_core_lines(args):
         "precision: %s" % args.precision,
         "pretrain_batch_size: %d" % args.pretrain_batch_size,
         "finetune_batch_size: %d" % args.finetune_batch_size,
+        "finetune_shot: %d" % int(getattr(args, "finetune_shot", 0)),
         "eval_batch_size: %d" % int(getattr(args, "eval_batch_size", 0)),
         "pretrain_train_subset_ratio: %.8g"
         % float(getattr(args, "pretrain_train_subset_ratio", 1.0)),

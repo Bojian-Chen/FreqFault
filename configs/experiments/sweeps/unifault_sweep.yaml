@@ -1,0 +1,24 @@
+# Unifault multi-run sweep.
+# Run with:
+#   python main.py --sweep_config configs/experiments/sweeps/unifault_sweep.yaml
+#
+# This file uses both modes:
+# - experiments: manually named one-off runs
+# - matrix: automatic Cartesian product runs
+
+base_config: ../single_runs/unifault_default.yaml
+
+
+
+experiments:
+  # - name: unifault_default
+  #   overrides: {}
+
+  - name: unifault_default_seed43
+    overrides:
+      seed: 43
+
+  - name: unifault_default_seed44
+    overrides:
+      seed: 44
+

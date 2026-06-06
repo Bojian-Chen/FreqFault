@@ -19,7 +19,7 @@ freq_only + patch_fft / fft_patch_conv -> time_x, time_mask, y
 timefreq + global_fft                  -> time_x, time_mask, freq_x, freq_mask, y
 timefreq + patch_fft / fft_patch_conv  -> time_x, time_mask, y
 stft_vit                               -> stft_x, stft_bin_mask, stft_band_mask, stft_freqs, y
-TF-ProFM                               -> ResampleLength(tf_profm_input_len=2048)
+TF-ProFM                               -> short samples resampled, long samples truncated to tf_profm_input_len=2048
 ```
 
 通道处理遵循 UniFault 的预训练/微调思路：
@@ -410,6 +410,19 @@ data/Finetuning/<dataset>/train.h5 or train.parquet
 data/Finetuning/<dataset>/val.h5 or val.parquet
 data/Finetuning/<dataset>/test.h5 or test.parquet
 ```
+
+指定 K-shot 微调时，使用 `--finetune_shot K`，训练集将只读取
+`train_Kshot.h5` 或 `train_Kshot.parquet`，不会回退到 `train_1p`：
+
+```bash
+python main.py \
+  --stage finetune \
+  --finetune_data_ids PU \
+  --finetune_shot 5
+```
+
+上面的命令读取 `data/Finetuning/PU/train_5shot.parquet`（或 `.h5`）。
+不传该参数或设置为 `0` 时，保持原有的 `train_1p`、`train` 查找顺序。
 
 更多结构说明见：
 

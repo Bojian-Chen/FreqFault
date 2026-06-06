@@ -104,6 +104,15 @@ def build_parser():
         default=["PU", "SEU_Bearing", "SEU_Gear", "HUST_Gearbox", "MCC5-THU-Motor", "M01", "M02", "M03"],
         help="Dataset folders under finetune_data_dir. Empty means auto-detect all.",
     )
+    parser.add_argument(
+        "--finetune_shot",
+        type=int,
+        default=0,
+        help=(
+            "Use train_<K>shot.h5/parquet for fine-tuning when K > 0. "
+            "The default 0 keeps the legacy train_1p, then train fallback."
+        ),
+    )
 
     add_data_arguments(parser)
     add_model_arguments(parser)

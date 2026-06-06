@@ -1,0 +1,29 @@
+# Unifault multi-run sweep.
+# Run with:
+#   python main.py --sweep_config configs/experiments/sweeps/unifault_sweep.yaml
+#
+# This file uses both modes:
+# - experiments: manually named one-off runs
+# - matrix: automatic Cartesian product runs
+
+base_config: ../single_runs/unifault_default.yaml
+
+
+
+experiments:
+  - name: unifault_default_old
+    overrides: 
+      pretrain_data_ids:
+        - CWRU
+        - FEMTO
+        - XJTUSY
+        - KAIST1
+        - KAIST2
+        - KAIST3
+        - MFPT
+        - HITSM_SpectraQuest
+        - HITSM_self_built
+        - TORINO
+
+
+

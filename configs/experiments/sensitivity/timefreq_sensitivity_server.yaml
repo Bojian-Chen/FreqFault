@@ -18,30 +18,30 @@ base:
 experiments:
 
   # Number of non-DC FFT bins kept as transformer tokens.
-  - name: sens_freq_bins_400
-    overrides:
-      freq_max_bins: 400
+  # - name: sens_freq_bins_400
+  #   overrides:
+  #     freq_max_bins: 400
 
-  - name: sens_freq_bins_500
-    overrides:
-      freq_max_bins: 500
+  # - name: sens_freq_bins_500
+  #   overrides:
+  #     freq_max_bins: 500
 
-  - name: sens_freq_bins_600
-    overrides:
-      freq_max_bins: 600
+  # - name: sens_freq_bins_600
+  #   overrides:
+  #     freq_max_bins: 600
 
-  - name: sens_freq_bins_700
-    overrides:
-      freq_max_bins: 700
+  # - name: sens_freq_bins_650
+  #   overrides:
+  #     freq_max_bins: 650
       
   # Time patch duration. Shorter patches increase token count and memory.
   - name: sens_time_patch_0p003125
     overrides:
       time_patch_seconds: 0.003125
 
-  - name: sens_time_patch_0p00625
-    overrides:
-      time_patch_seconds: 0.00625
+  # - name: sens_time_patch_0p00625
+  #   overrides:
+  #     time_patch_seconds: 0.00625
 
   - name: sens_time_patch_0p0125
     overrides:

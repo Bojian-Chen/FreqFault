@@ -24,9 +24,9 @@ experiments:
   # - name: ab_base
   #   overrides: {}
 
-  - name: ab_no_freq_tail
-    overrides:
-      freq_tail_stats: false
+  # - name: ab_no_freq_tail
+  #   overrides:
+  #     freq_tail_stats: false
 
   - name: ab_no_harmonic_pope
     overrides:

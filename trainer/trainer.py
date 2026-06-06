@@ -189,14 +189,29 @@ def _resample_target_len(args):
     return int(args.unifault_resample_len)
 
 
-def _split_stems(split, require_targets=False):
+def _time_length_mode(args):
+    if args.model_arch == "TF-ProFM":
+        return "resample_short_truncate_long"
+    return "resample"
+
+
+def _split_stems(split, require_targets=False, finetune_shot=0):
     if split != "train" or not require_targets:
         return [split]
+    finetune_shot = int(finetune_shot)
+    if finetune_shot < 0:
+        raise ValueError("finetune_shot must be >= 0")
+    if finetune_shot > 0:
+        return ["train_%dshot" % finetune_shot]
     return ["train_1p", "train"]
 
 
-def _find_split_path(dataset_dir, split, require_targets=False):
-    for stem in _split_stems(split, require_targets=require_targets):
+def _find_split_path(dataset_dir, split, require_targets=False, finetune_shot=0):
+    for stem in _split_stems(
+        split,
+        require_targets=require_targets,
+        finetune_shot=finetune_shot,
+    ):
         candidates = []
         for extension in SUPPORTED_SPLIT_EXTENSIONS:
             split_path = os.path.join(dataset_dir, "%s%s" % (stem, extension))
@@ -264,13 +279,20 @@ def _is_valid_split(data_path, require_targets):
         return False
 
 
-def _find_split_paths(data_dir, data_ids, split, require_targets):
+def _find_split_paths(
+    data_dir,
+    data_ids,
+    split,
+    require_targets,
+    finetune_shot=0,
+):
     paths = []
     for data_id in data_ids:
         split_path = _find_split_path(
             _dataset_dir(data_dir, data_id),
             split,
             require_targets=require_targets,
+            finetune_shot=finetune_shot,
         )
         if not split_path:
             continue
@@ -521,6 +543,11 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
             data_ids,
             split,
             require_targets=require_targets,
+            finetune_shot=(
+                getattr(args, "finetune_shot", 0)
+                if require_targets
+                else 0
+            ),
         )
         if split == "train" and not require_targets and "mixed" in data_ids:
             split_paths_map[split].extend(_find_mixed_train_paths(data_dir))
@@ -533,6 +560,7 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
         freq_fft_source_normalize=freq_fft_source_normalize,
         target_seq_len=_resample_target_len(args),
         input_domain=args.input_domain,
+        time_length_mode=_time_length_mode(args),
     )
 
     for split in active_splits:
@@ -596,6 +624,7 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
             target_seq_len=_resample_target_len(args),
             dataset_stats=dataset_stats,
             input_domain=args.input_domain,
+            time_length_mode=_time_length_mode(args),
             window_seconds=args.window_seconds,
             stft_window_seconds=args.stft_window_seconds,
             stft_stride_seconds=args.stft_stride_seconds,
@@ -786,6 +815,10 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
     print("  Precision: %s" % precision_summary(args, device))
     print("  Data dir: %s" % data_dir)
     print("  Data ids: %s" % _format_data_ids(data_ids))
+    if role.startswith("Fine-tuning"):
+        finetune_shot = int(getattr(args, "finetune_shot", 0))
+        shot_text = "%d-shot" % finetune_shot if finetune_shot > 0 else "legacy"
+        print("  Fine-tune train split: %s" % shot_text)
     print("  Splits: %s" % ", ".join(sorted(dataloaders.keys())))
     input_parts = [
         "arch=%s" % args.model_arch,

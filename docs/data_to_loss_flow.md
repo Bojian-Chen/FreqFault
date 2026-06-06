@@ -66,7 +66,8 @@ Transform/collate：
 ```text
 x [C, L]
 -> optional train augmentation
--> ResampleLength(tf_profm_input_len=2048)
+-> if L < tf_profm_input_len: resample to 2048
+-> if L > tf_profm_input_len: truncate to first 2048 points
 -> normalization
 -> default collate
 -> batch x [B, C, 2048]

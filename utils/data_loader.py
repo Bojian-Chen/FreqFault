@@ -104,6 +104,20 @@ class ResampleLength:
         return x.squeeze(0).contiguous()
 
 
+class ResampleShortTruncateLong:
+    def __init__(self, target_len):
+        self.target_len = int(target_len)
+
+    def __call__(self, x):
+        if self.target_len <= 0 or x.shape[-1] == self.target_len:
+            return x
+        if x.shape[-1] > self.target_len:
+            return x[..., :self.target_len].contiguous()
+        x = x.unsqueeze(0)
+        x = F.interpolate(x, size=self.target_len, mode="linear", align_corners=False)
+        return x.squeeze(0).contiguous()
+
+
 class FFTMagnitude:
     def __call__(self, x):
         length = max(1, int(x.shape[-1]))
@@ -336,14 +350,23 @@ class DummyTarget:
         return torch.tensor(self.value, dtype=torch.long)
 
 
-def build_base_transform(target_seq_len=0, input_domain="time"):
+def _time_length_transform(target_seq_len, length_mode):
+    if length_mode == "resample_short_truncate_long":
+        return ResampleShortTruncateLong(target_seq_len)
+    if length_mode == "resample":
+        return ResampleLength(target_seq_len)
+    raise ValueError("Unsupported time length mode: %s" % length_mode)
+
+
+def build_base_transform(target_seq_len=0, input_domain="time",
+                         time_length_mode="resample"):
     transforms = [ToChannelFirst()]
     if input_domain == "fft_mag":
         transforms.append(FFTMagnitude())
     elif input_domain == "timefreq":
         transforms.append(TimeFrequencyPair())
     elif input_domain == "time":
-        transforms.append(ResampleLength(target_seq_len))
+        transforms.append(_time_length_transform(target_seq_len, time_length_mode))
     elif input_domain == "time_masked":
         pass
     elif input_domain == "stft":
@@ -371,6 +394,7 @@ def build_transform(data_normalize="none", augment_methods=None,
                     jitter_std=0.01, scale_std=0.1, shift_ratio=0.05,
                     augment_probability=0.5, target_seq_len=0,
                     dataset_stats=None, input_domain="time",
+                    time_length_mode="resample",
                     window_seconds=0.1, stft_window_seconds=0.01,
                     stft_stride_seconds=0.005,
                     stft_band_edges_hz="0,1000,2000,4000,8000,12000"):
@@ -434,7 +458,7 @@ def build_transform(data_normalize="none", augment_methods=None,
             transforms.append(normalizer)
         return ComposeTransforms(transforms)
     elif input_domain == "time":
-        transforms.append(ResampleLength(target_seq_len))
+        transforms.append(_time_length_transform(target_seq_len, time_length_mode))
     elif input_domain == "time_masked":
         pass
     elif input_domain == "stft":
@@ -665,7 +689,8 @@ def _frequency_stats_transform(source_normalizer=None):
 def compute_dataset_stats(data_paths, data_normalize="none", target_seq_len=0,
                           input_domain="time", time_data_normalize=None,
                           freq_data_normalize=None,
-                          freq_fft_source_normalize=None):
+                          freq_fft_source_normalize=None,
+                          time_length_mode="resample"):
     time_data_normalize = data_normalize if time_data_normalize is None else time_data_normalize
     freq_data_normalize = data_normalize if freq_data_normalize is None else freq_data_normalize
     freq_fft_source_normalize = (
@@ -731,6 +756,7 @@ def compute_dataset_stats(data_paths, data_normalize="none", target_seq_len=0,
     base_transform = build_base_transform(
         target_seq_len=target_seq_len,
         input_domain=input_domain,
+        time_length_mode=time_length_mode,
     )
     return _compute_stats_for_transform(data_paths, effective_normalize, base_transform)
 

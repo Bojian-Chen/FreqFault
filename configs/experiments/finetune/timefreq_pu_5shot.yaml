@@ -1,0 +1,20 @@
+# PU 5-shot fine-tuning with the time-frequency model.
+# Run with:
+#   python main.py --config configs/experiments/finetune/timefreq_pu_5shot.yaml
+#
+# To initialize from a pretraining checkpoint, set pretrained_path below or use:
+#   python main.py --config configs/experiments/finetune/timefreq_pu_5shot.yaml \
+#     --pretrained_path /path/to/best_pretrain.pt
+
+base_config: ../../base_configs/base_timefreq.yaml
+
+stage: finetune
+finetune_data_ids:
+  - PU
+finetune_shot: 5
+
+pretrained_path: ""
+pretrained_run: ""
+pretrained_checkpoint: best
+
+run_name: timefreq_pu_5shot
