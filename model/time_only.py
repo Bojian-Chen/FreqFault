@@ -7,7 +7,6 @@ from model.time_frequency_common import _flatten_channel_samples
 from model.time_frequency_common import _make_projector
 from model.time_frequency_common import _make_single_classifier
 from model.time_frequency_common import _make_transformer_encoder
-from model.time_frequency_common import _masked_scale_jitter
 from model.time_frequency_common import _masked_time_shift
 from model.time_frequency_common import _mean_channel_features
 from model.time_frequency_common import _single_channel_args
@@ -72,8 +71,6 @@ class TimeOnlyBackbone(nn.Module, TimeFrequencyFeatureMixin):
         self.projection_dim = int(args.contrastive_projection_dim)
         self.num_classes = int(args.num_classes)
         self.shift_ratio = float(args.augment_shift_ratio)
-        self.scale_std = float(args.augment_scale_std)
-        self.jitter_std = float(args.augment_jitter_std)
 
         branch_args = _single_channel_args(args)
         self.time_tokenizer = ContinuousTimeTokenizer(branch_args)
@@ -120,11 +117,10 @@ class TimeOnlyBackbone(nn.Module, TimeFrequencyFeatureMixin):
             time_mask=time_mask,
             shift_ratio=self.shift_ratio,
         )
-        x_aug2 = _masked_scale_jitter(
+        x_aug2 = _masked_time_shift(
             time_x,
-            data_mask=time_mask,
-            scale_std=self.scale_std,
-            jitter_std=self.jitter_std,
+            time_mask=time_mask,
+            shift_ratio=self.shift_ratio,
         )
         x_aug1, mask1, _, _ = _flatten_channel_samples(
             x_aug1,

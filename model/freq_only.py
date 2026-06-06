@@ -8,7 +8,6 @@ from model.time_frequency_common import _make_frequency_encoder
 from model.time_frequency_common import _make_projector
 from model.time_frequency_common import _make_single_classifier
 from model.time_frequency_common import _masked_scale_jitter
-from model.time_frequency_common import _masked_time_shift
 from model.time_frequency_common import _mean_channel_features
 from model.time_frequency_common import _single_channel_args
 from model.time_frequency_tokenizers import FFTPatchConvTokenizer
@@ -24,9 +23,6 @@ class FrequencyOnlyBackbone(nn.Module, TimeFrequencyFeatureMixin):
         self.projection_dim = int(args.contrastive_projection_dim)
         self.num_classes = int(args.num_classes)
         self.scale_std = float(args.augment_scale_std)
-        self.shift_ratio = float(args.augment_shift_ratio)
-        self.jitter_std = float(args.augment_jitter_std)
-        self.freq_bin_dropout = float(getattr(args, "freq_bin_dropout", 0.05))
         self.freq_tokenizer_name = getattr(args, "freq_tokenizer", "global_fft")
         self.use_patch_fft = self.freq_tokenizer_name == "patch_fft"
         self.use_fft_patch_conv = self.freq_tokenizer_name == "fft_patch_conv"
@@ -94,16 +90,17 @@ class FrequencyOnlyBackbone(nn.Module, TimeFrequencyFeatureMixin):
     def cl_pretrain(self, batch):
         if self.use_model_fft:
             time_x, time_mask = self._unpack(batch)
-            x_aug1 = _masked_time_shift(
+            x_aug1 = _masked_scale_jitter(
                 time_x,
-                time_mask=time_mask,
-                shift_ratio=self.shift_ratio,
+                data_mask=time_mask,
+                scale_std=self.scale_std,
+                jitter_std=0.0,
             )
             x_aug2 = _masked_scale_jitter(
                 time_x,
                 data_mask=time_mask,
                 scale_std=self.scale_std,
-                jitter_std=self.jitter_std,
+                jitter_std=0.0,
             )
             x_aug1, mask1, _, _ = _flatten_channel_samples(
                 x_aug1,
@@ -124,13 +121,13 @@ class FrequencyOnlyBackbone(nn.Module, TimeFrequencyFeatureMixin):
             freq_x,
             freq_mask=freq_mask,
             scale_std=self.scale_std,
-            bin_dropout=self.freq_bin_dropout,
+            bin_dropout=0.0,
         )
         x_aug2 = _augment_spectrum(
             freq_x,
             freq_mask=freq_mask,
             scale_std=self.scale_std,
-            bin_dropout=self.freq_bin_dropout,
+            bin_dropout=0.0,
         )
         x_aug1, mask1, _, _ = _flatten_channel_samples(
             x_aug1,
