@@ -1,0 +1,28 @@
+# Time-only K-shot fine-tuning sweep.
+# Run with random initialization:
+#   python main.py \
+#     --sweep_config configs/experiments/sweeps/time_only_k_shot.yaml
+#
+# Run all experiments from one pretrained checkpoint:
+#   python main.py \
+#     --sweep_config configs/experiments/sweeps/time_only_k_shot.yaml \
+#     --pretrained_path /path/to/time_only/best_pretrain.pt
+
+base_config: ../../base_configs/base_timefreq_server.yaml
+
+base:
+  stage: finetune
+  model_arch: time_only
+  pretrained_path: ""
+  pretrained_run: ""
+  pretrained_checkpoint: best
+
+matrix:
+  finetune_shot:
+    - 1
+    - 5
+    - 10
+  seed:
+    - 42
+    - 43
+    - 44

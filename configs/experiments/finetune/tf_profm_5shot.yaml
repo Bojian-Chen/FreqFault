@@ -1,0 +1,18 @@
+# 5-shot fine-tuning with TF-ProFM.
+# Run with:
+#   python main.py --config configs/experiments/finetune/tf_profm_5shot.yaml
+#
+# To initialize from a pretraining checkpoint, set pretrained_path below or use:
+#   python main.py --config configs/experiments/finetune/tf_profm_5shot.yaml \
+#     --pretrained_path /path/to/best_pretrain.pt
+
+base_config: ../../base_configs/base_tf_profm.yaml
+
+stage: finetune
+finetune_shot: 5
+
+pretrained_path: ""
+pretrained_run: ""
+pretrained_checkpoint: best
+
+run_name: tf_profm_5shot

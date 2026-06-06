@@ -1,0 +1,29 @@
+# Frequency-only K-shot fine-tuning sweep.
+# Run with random initialization:
+#   python main.py \
+#     --sweep_config configs/experiments/sweeps/freq_only_k_shot.yaml
+#
+# Run all experiments from one pretrained checkpoint:
+#   python main.py \
+#     --sweep_config configs/experiments/sweeps/freq_only_k_shot.yaml \
+#     --pretrained_path /path/to/freq_only/best_pretrain.pt
+
+base_config: ../../base_configs/base_timefreq_server.yaml
+
+base:
+  stage: finetune
+  time_data_normalize: sample_minmax
+  freq_data_normalize: sample_minmax
+  augment_methods: []
+
+experiments:
+  - name: pretrain_time_only_finetune
+    overrides:
+      model_arch: time_only
+      pretrained_path: "log/time_only/pretrain_time_only-49dabfc3/pretrain/best_pretrain.pt"
+
+  - name: pretrain_freq_only_finetune
+    overrides:
+      model_arch: freq_only
+      pretrained_path: "log/freq_only/pretrain_freq_only-bf665fa2/pretrain/best_pretrain.pt"
+

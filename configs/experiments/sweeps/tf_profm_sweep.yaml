@@ -6,7 +6,7 @@
 # - experiments: manually named one-off runs
 # - matrix: automatic Cartesian product runs
 
-base_config: ../single_runs/tf_profm_default.yaml
+base_config: ../../base_configs/base_tf_profm.yaml
 
 
 
