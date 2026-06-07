@@ -17,6 +17,30 @@ def add_optimization_arguments(parser):
     group.add_argument("--pretrain_epochs", type=int, default=5)
     group.add_argument("--finetune_epochs", type=int, default=200)
     group.add_argument(
+        "--finetune_method",
+        choices=["train", "knn"],
+        default="train",
+        help=(
+            "Fine-tuning classifier: train optimizes the neural classifier; "
+            "knn skips training and uses validation features as the reference set."
+        ),
+    )
+    group.add_argument(
+        "--knn_neighbors",
+        type=int,
+        default=5,
+        help="Number of neighbors for --finetune_method knn.",
+    )
+    group.add_argument(
+        "--knn_reference_split",
+        choices=["val", "train"],
+        default="val",
+        help=(
+            "Reference split for --finetune_method knn. Use train together "
+            "with --finetune_shot K to read train_<K>shot."
+        ),
+    )
+    group.add_argument(
         "--pretrain_train_subset_ratio",
         type=float,
         default=1.0,

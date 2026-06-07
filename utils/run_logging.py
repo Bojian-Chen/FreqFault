@@ -27,6 +27,10 @@ def run_core_lines(args):
         "pretrain_batch_size: %d" % args.pretrain_batch_size,
         "finetune_batch_size: %d" % args.finetune_batch_size,
         "finetune_shot: %d" % int(getattr(args, "finetune_shot", 0)),
+        "finetune_method: %s" % getattr(args, "finetune_method", "train"),
+        "knn_neighbors: %d" % int(getattr(args, "knn_neighbors", 5)),
+        "knn_reference_split: %s"
+        % getattr(args, "knn_reference_split", "val"),
         "eval_batch_size: %d" % int(getattr(args, "eval_batch_size", 0)),
         "pretrain_train_subset_ratio: %.8g"
         % float(getattr(args, "pretrain_train_subset_ratio", 1.0)),

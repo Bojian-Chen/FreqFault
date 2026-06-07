@@ -5,6 +5,7 @@ Examples:
   python notebooks/collect_finetune_results.py --model_arch timefreq
   python notebooks/collect_finetune_results.py --run_names ab_base ab_no_freq_tail
   python notebooks/collect_finetune_results.py --run_names sens_ --match_mode prefix --csv results.csv
+  python notebooks/collect_finetune_results.py --exclude_datasets WT PU
 """
 
 import argparse
@@ -63,6 +64,15 @@ def parse_args():
         "--no_legacy_tpfft",
         action="store_true",
         help="Do not also search log/TPFFT for old runs.",
+    )
+    parser.add_argument(
+        "--exclude_datasets",
+        nargs="*",
+        default=[],
+        help=(
+            "Dataset names to exclude from results, summaries, and CSV output. "
+            "Names are matched exactly, for example: --exclude_datasets WT PU."
+        ),
     )
     parser.add_argument(
         "--dataset_stats",
@@ -179,9 +189,17 @@ def load_run_args(run_dir):
     return {}
 
 
-def collect(log_root, model_arch, run_names, match_mode, include_legacy):
+def collect(
+    log_root,
+    model_arch,
+    run_names,
+    match_mode,
+    include_legacy,
+    exclude_datasets=None,
+):
     rows = []
     seen_runs = set()
+    excluded = set(exclude_datasets or [])
     for arch_dir in arch_dirs(log_root, model_arch, include_legacy):
         for run_dir in sorted(p for p in arch_dir.iterdir() if p.is_dir()):
             if not (run_dir / "finetune").exists():
@@ -196,11 +214,14 @@ def collect(log_root, model_arch, run_names, match_mode, include_legacy):
                 continue
 
             for result_path in sorted((run_dir / "finetune").glob("**/final_result.txt")):
+                dataset = dataset_name(result_path, run_dir)
+                if dataset in excluded:
+                    continue
                 metrics = parse_kv_file(result_path)
                 row = {
                     "run_name": args.get("run_name", metrics.get("run_name", run_dir.name)),
                     "run_dir": run_dir.name,
-                    "dataset": dataset_name(result_path, run_dir),
+                    "dataset": dataset,
                     "result_path": str(result_path),
                 }
                 for key in METRIC_KEYS:
@@ -324,6 +345,7 @@ def main():
         args.run_names,
         args.match_mode,
         include_legacy=not args.no_legacy_tpfft,
+        exclude_datasets=args.exclude_datasets,
     )
     rows.sort(
         key=lambda row: (

@@ -1,0 +1,54 @@
+# Time-frequency KNN evaluation sweep using train_10shot as the reference set.
+# Test splits are used as queries.
+# Run with:
+#   python main.py --sweep_config configs/experiments/sweeps/timefreq_knn_10shot.yaml
+
+base_config: ../../base_configs/base_timefreq_server.yaml
+
+base:
+  stage: finetune
+  model_arch: timefreq
+  model_size: tiny
+  time_data_normalize: sample_minmax
+  freq_data_normalize: sample_minmax
+  augment_methods: []
+  finetune_method: knn
+  knn_neighbors: 5
+  knn_reference_split: train
+  finetune_shot: 10
+  pretrained_run: ""
+  pretrained_checkpoint: best
+
+experiments:
+  - name: timefreq_knn_10shot_small_seed42
+    overrides:
+      seed: 42
+      model_size: small
+      pretrained_path: log/timefreq/timefreq_default/pretrain/best_pretrain.pt
+
+  - name: timefreq_knn_10shot_small_seed43
+    overrides:
+      seed: 43
+      model_size: small
+      pretrained_path: log/timefreq/timefreq_default-6b078855/pretrain/best_pretrain.pt
+
+  - name: timefreq_knn_10shot_small_seed44
+    overrides:
+      seed: 44
+      model_size: small
+      pretrained_path: log/timefreq/timefreq_default-46ac1766/pretrain/best_pretrain.pt
+
+  - name: timefreq_knn_10shot_tiny_seed42
+    overrides:
+      seed: 42
+      pretrained_path: log/timefreq/timefreq_tiny_seed42-c5a8298f/pretrain/best_pretrain.pt
+
+  - name: timefreq_knn_10shot_tiny_seed43
+    overrides:
+      seed: 43
+      pretrained_path: log/timefreq/timefreq_tiny_seed43-cab814d6/pretrain/best_pretrain.pt
+
+  - name: timefreq_knn_10shot_tiny_seed44
+    overrides:
+      seed: 44
+      pretrained_path: log/timefreq/timefreq_tiny_seed44-227c4e4c/pretrain/best_pretrain.pt

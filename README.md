@@ -119,6 +119,31 @@ python main.py \
 python main.py --model_arch time_only --devices 1
 ```
 
+不训练分类头、直接使用验证集作为 reference set 做 KNN 分类：
+
+```bash
+python main.py \
+  --stage finetune \
+  --finetune_method knn \
+  --knn_neighbors 5 \
+  --pretrained_path /path/to/best_pretrain.pt
+```
+
+KNN 默认使用完整 val split、余弦相似度和 5 个近邻，预测 test split。
+结果保存在 `final_result.txt`，逐样本标签和预测保存在
+`knn_predictions.csv`。
+
+使用 10-shot 训练集作为 reference set：
+
+```bash
+python main.py \
+  --stage finetune \
+  --finetune_method knn \
+  --knn_reference_split train \
+  --finetune_shot 10 \
+  --pretrained_path /path/to/best_pretrain.pt
+```
+
 ## 参数组织
 
 `main.py` 只保留最常用、启动时最需要确认的入口参数：

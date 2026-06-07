@@ -373,13 +373,25 @@ def _uses_parquet(data_paths):
 
 def _stage_batch_size(args, require_targets, split="train"):
     if require_targets:
-        if split in ["val", "test"] and int(getattr(args, "eval_batch_size", 0)) > 0:
+        if (
+            (
+                split in ["val", "test"]
+                or getattr(args, "finetune_method", "train") == "knn"
+            )
+            and int(getattr(args, "eval_batch_size", 0)) > 0
+        ):
             global_batch_size = args.eval_batch_size
         else:
             global_batch_size = args.finetune_batch_size
     else:
         global_batch_size = args.pretrain_batch_size
-    if getattr(args, "distributed", False):
+    if (
+        getattr(args, "distributed", False)
+        and not (
+            require_targets
+            and getattr(args, "finetune_method", "train") == "knn"
+        )
+    ):
         return per_rank_batch_size(global_batch_size)
     return global_batch_size
 
@@ -476,6 +488,8 @@ def _balanced_label_indices(labels, subset_size, seed):
 def _subset_indices_for_split(args, data_paths, split, require_targets):
     if require_targets:
         if split == "val":
+            if getattr(args, "finetune_method", "train") == "knn":
+                return None
             labels = _load_labels_for_paths(data_paths)
             subset_size = _subset_size_from_ratio(
                 labels.size,
@@ -611,12 +625,19 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
                     % (split, num_workers, parquet_cache_row_groups)
                 )
 
+        use_train_augmentation = (
+            split == "train"
+            and not (
+                require_targets
+                and getattr(args, "finetune_method", "train") == "knn"
+            )
+        )
         transform = build_transform(
             data_normalize=args.data_normalize,
             time_data_normalize=source_time_normalize,
             freq_data_normalize=freq_data_normalize,
             freq_fft_source_normalize=freq_fft_source_normalize,
-            augment_methods=(args.augment_methods if split == "train" else []),
+            augment_methods=(args.augment_methods if use_train_augmentation else []),
             jitter_std=args.augment_jitter_std,
             scale_std=args.augment_scale_std,
             shift_ratio=args.augment_shift_ratio,
@@ -663,7 +684,13 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
         dataloaders[split] = build_file_dataloader(
             data_paths,
             batch_size=_stage_batch_size(args, require_targets, split=split),
-            shuffle=(split == "train"),
+            shuffle=(
+                split == "train"
+                and not (
+                    require_targets
+                    and getattr(args, "finetune_method", "train") == "knn"
+                )
+            ),
             num_workers=num_workers,
             pin_memory=(device.type == "cuda"),
             persistent_workers=persistent_workers,
@@ -672,7 +699,13 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
             transform=transform,
             target_transform=target_transform,
             collate_fn=collate_fn,
-            distributed=getattr(args, "distributed", False),
+            distributed=(
+                getattr(args, "distributed", False)
+                and not (
+                    require_targets
+                    and getattr(args, "finetune_method", "train") == "knn"
+                )
+            ),
             parquet_cache_row_groups=parquet_cache_row_groups,
             subset_indices=subset_indices,
             return_metadata=(
@@ -760,6 +793,19 @@ def _check_required_splits(dataloaders, role):
         raise ValueError("%s requires a val split" % role)
 
 
+def _knn_reference_split(args):
+    return str(getattr(args, "knn_reference_split", "val"))
+
+
+def _check_knn_splits(args, dataloaders, role):
+    reference_split = _knn_reference_split(args)
+    if reference_split not in dataloaders:
+        raise ValueError(
+            "%s KNN requires a %s reference split"
+            % (role, reference_split)
+        )
+
+
 def _ensure_test_split(dataloaders, role):
     if "test" not in dataloaders:
         print("%s has no test split; validation split will also be used for testing." % role)
@@ -816,9 +862,21 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
     print("  Data dir: %s" % data_dir)
     print("  Data ids: %s" % _format_data_ids(data_ids))
     if role.startswith("Fine-tuning"):
-        finetune_shot = int(getattr(args, "finetune_shot", 0))
-        shot_text = "%d-shot" % finetune_shot if finetune_shot > 0 else "legacy"
-        print("  Fine-tune train split: %s" % shot_text)
+        if getattr(args, "finetune_method", "train") == "knn":
+            reference_split = _knn_reference_split(args)
+            reference_text = reference_split
+            if reference_split == "train":
+                finetune_shot = int(getattr(args, "finetune_shot", 0))
+                if finetune_shot > 0:
+                    reference_text = "train_%dshot" % finetune_shot
+            print(
+                "  KNN splits: reference=%s query=test"
+                % reference_text
+            )
+        else:
+            finetune_shot = int(getattr(args, "finetune_shot", 0))
+            shot_text = "%d-shot" % finetune_shot if finetune_shot > 0 else "legacy"
+            print("  Fine-tune train split: %s" % shot_text)
     print("  Splits: %s" % ", ".join(sorted(dataloaders.keys())))
     input_parts = [
         "arch=%s" % args.model_arch,
@@ -920,6 +978,9 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
                 args.tf_profm_feature_dim,
             )
         )
+    effective_augment_methods = args.augment_methods
+    if getattr(args, "finetune_method", "train") == "knn":
+        effective_augment_methods = []
     print(
         "  Data transform: data_normalize=%s time_data_normalize=%s freq_fft_source_normalize=%s freq_data_normalize=%s augment_methods=%s"
         % (
@@ -927,7 +988,7 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
             _resolve_branch_normalize(args, "time_data_normalize"),
             _resolve_branch_normalize(args, "freq_fft_source_normalize"),
             _resolve_branch_normalize(args, "freq_data_normalize"),
-            ",".join(args.augment_methods) if args.augment_methods else "none",
+            ",".join(effective_augment_methods) if effective_augment_methods else "none",
         )
     )
     print(
@@ -936,9 +997,25 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
             args.pretrain_batch_size,
             args.finetune_batch_size,
             args.eval_batch_size if args.eval_batch_size > 0 else args.finetune_batch_size,
-            _stage_batch_size(args, role == "Fine-tuning", split="train"),
+            _stage_batch_size(
+                args,
+                role.startswith("Fine-tuning"),
+                split="train",
+            ),
         )
     )
+    if role.startswith("Fine-tuning"):
+        finetune_method = getattr(args, "finetune_method", "train")
+        if finetune_method == "knn":
+            print(
+                "  Fine-tune method: KNN reference=%s query=test k=%d"
+                % (
+                    _knn_reference_split(args),
+                    int(getattr(args, "knn_neighbors", 5)),
+                )
+            )
+        else:
+            print("  Fine-tune method: trained neural classifier")
     print(
         "  Fixed subset ratios: pretrain_train=%.4g pretrain_val=%.4g finetune_val=%.4g finetune_test=%.4g"
         % (
@@ -1139,7 +1216,15 @@ def run_finetune_for_dataset(args, device, data_id, split_outputs, pretrained_pa
         [data_id],
         require_targets=True,
     )
-    _check_required_splits(finetune_loaders, "Fine-tuning %s" % data_id)
+    use_knn = getattr(args, "finetune_method", "train") == "knn"
+    if use_knn:
+        _check_knn_splits(
+            args,
+            finetune_loaders,
+            "Fine-tuning %s" % data_id,
+        )
+    else:
+        _check_required_splits(finetune_loaders, "Fine-tuning %s" % data_id)
     _ensure_test_split(finetune_loaders, "Fine-tuning %s" % data_id)
 
     original_finetune_dir = args.finetune_dir
@@ -1149,7 +1234,12 @@ def run_finetune_for_dataset(args, device, data_id, split_outputs, pretrained_pa
     _write_finetune_dataset_info(args, data_id, resolved_ids, args.finetune_dir)
     barrier()
 
-    infer_data_shape(args, finetune_loaders["train"], infer_labels=True)
+    shape_loader = (
+        finetune_loaders[_knn_reference_split(args)]
+        if use_knn
+        else finetune_loaders["train"]
+    )
+    infer_data_shape(args, shape_loader, infer_labels=True)
     if is_main_process():
         print_run_summary(
             args,
@@ -1168,7 +1258,7 @@ def run_finetune_for_dataset(args, device, data_id, split_outputs, pretrained_pa
 
     result = train_finetuning(
         args,
-        finetune_loaders["train"],
+        finetune_loaders.get("train"),
         finetune_loaders["val"],
         finetune_loaders.get("test"),
         device,

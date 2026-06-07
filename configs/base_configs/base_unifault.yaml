@@ -60,7 +60,7 @@ pretrain_val_subset_ratio: 0.2
 finetune_val_subset_ratio: 0.5
 finetune_test_subset_ratio: 1.0
 
-pretrain_batch_size: 128
+pretrain_batch_size: 512
 finetune_batch_size: 64
 eval_batch_size: 128
 pretrain_epochs: 5
