@@ -1,0 +1,521 @@
+# Generated from existing log directories. Each run reuses its explicit output_run_dir.
+base:
+  stage: finetune
+  finetune_dataset_subdirs: true
+experiments:
+- name: unifault_default_old-3d3ccf63
+  overrides:
+    config: ../../../log/unifault/unifault_default_old-3d3ccf63/args.yaml
+    output_run_dir: log/unifault/unifault_default_old-3d3ccf63
+    stage: finetune
+    finetune_method: train
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_old-3d3ccf63/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_default_seed42-9515bd26
+  overrides:
+    config: ../../../log/unifault/unifault_default_seed42-9515bd26/args.yaml
+    output_run_dir: log/unifault/unifault_default_seed42-9515bd26
+    stage: finetune
+    finetune_method: train
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_seed42-9515bd26/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_default_seed43-e054efc2
+  overrides:
+    config: ../../../log/unifault/unifault_default_seed43-e054efc2/args.yaml
+    output_run_dir: log/unifault/unifault_default_seed43-e054efc2
+    stage: finetune
+    finetune_method: train
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_seed43-e054efc2/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_default_seed44-29ba4a4a
+  overrides:
+    config: ../../../log/unifault/unifault_default_seed44-29ba4a4a/args.yaml
+    output_run_dir: log/unifault/unifault_default_seed44-29ba4a4a
+    stage: finetune
+    finetune_method: train
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_seed44-29ba4a4a/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_default_small_10shot_seed42-a779bdd0
+  overrides:
+    config: ../../../log/unifault/unifault_default_small_10shot_seed42-a779bdd0/args.yaml
+    output_run_dir: log/unifault/unifault_default_small_10shot_seed42-a779bdd0
+    stage: finetune
+    finetune_method: train
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_seed42-9515bd26/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_default_small_10shot_seed43-1222cec2
+  overrides:
+    config: ../../../log/unifault/unifault_default_small_10shot_seed43-1222cec2/args.yaml
+    output_run_dir: log/unifault/unifault_default_small_10shot_seed43-1222cec2
+    stage: finetune
+    finetune_method: train
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_seed43-e054efc2/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_default_small_10shot_seed44-fa179143
+  overrides:
+    config: ../../../log/unifault/unifault_default_small_10shot_seed44-fa179143/args.yaml
+    output_run_dir: log/unifault/unifault_default_small_10shot_seed44-fa179143
+    stage: finetune
+    finetune_method: train
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_seed44-29ba4a4a/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+# - name: unifault_default_small_1shot_seed42-43828bdf
+#   overrides:
+#     config: ../../../log/unifault/unifault_default_small_1shot_seed42-43828bdf/args.yaml
+#     output_run_dir: log/unifault/unifault_default_small_1shot_seed42-43828bdf
+#     stage: finetune
+#     finetune_method: train
+#     finetune_dataset_subdirs: true
+#     pretrained_path: log/unifault/unifault_default_seed42-9515bd26/pretrain/best_pretrain.pt
+#     pretrained_run: ''
+#     finetune_data_ids:
+#     - SDUST_Bearing
+#     - SDUST_Gear
+# - name: unifault_default_small_1shot_seed43-f158524d
+#   overrides:
+#     config: ../../../log/unifault/unifault_default_small_1shot_seed43-f158524d/args.yaml
+#     output_run_dir: log/unifault/unifault_default_small_1shot_seed43-f158524d
+#     stage: finetune
+#     finetune_method: train
+#     finetune_dataset_subdirs: true
+#     pretrained_path: log/unifault/unifault_default_seed43-e054efc2/pretrain/best_pretrain.pt
+#     pretrained_run: ''
+#     finetune_data_ids:
+#     - SDUST_Bearing
+#     - SDUST_Gear
+# - name: unifault_default_small_1shot_seed44-11cbfee3
+#   overrides:
+#     config: ../../../log/unifault/unifault_default_small_1shot_seed44-11cbfee3/args.yaml
+#     output_run_dir: log/unifault/unifault_default_small_1shot_seed44-11cbfee3
+#     stage: finetune
+#     finetune_method: train
+#     finetune_dataset_subdirs: true
+#     pretrained_path: log/unifault/unifault_default_seed44-29ba4a4a/pretrain/best_pretrain.pt
+#     pretrained_run: ''
+#     finetune_data_ids:
+#     - SDUST_Bearing
+#     - SDUST_Gear
+- name: unifault_default_small_5shot_seed42-c15a8e05
+  overrides:
+    config: ../../../log/unifault/unifault_default_small_5shot_seed42-c15a8e05/args.yaml
+    output_run_dir: log/unifault/unifault_default_small_5shot_seed42-c15a8e05
+    stage: finetune
+    finetune_method: train
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_seed42-9515bd26/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_default_small_5shot_seed43-632e3236
+  overrides:
+    config: ../../../log/unifault/unifault_default_small_5shot_seed43-632e3236/args.yaml
+    output_run_dir: log/unifault/unifault_default_small_5shot_seed43-632e3236
+    stage: finetune
+    finetune_method: train
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_seed43-e054efc2/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_default_small_5shot_seed44-d76b10a5
+  overrides:
+    config: ../../../log/unifault/unifault_default_small_5shot_seed44-d76b10a5/args.yaml
+    output_run_dir: log/unifault/unifault_default_small_5shot_seed44-d76b10a5
+    stage: finetune
+    finetune_method: train
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_seed44-29ba4a4a/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_default_tiny_10shot_seed42-29a745c4
+  overrides:
+    config: ../../../log/unifault/unifault_default_tiny_10shot_seed42-29a745c4/args.yaml
+    output_run_dir: log/unifault/unifault_default_tiny_10shot_seed42-29a745c4
+    stage: finetune
+    finetune_method: train
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_tiny_seed42-93037bea/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_default_tiny_10shot_seed43-c87acfc8
+  overrides:
+    config: ../../../log/unifault/unifault_default_tiny_10shot_seed43-c87acfc8/args.yaml
+    output_run_dir: log/unifault/unifault_default_tiny_10shot_seed43-c87acfc8
+    stage: finetune
+    finetune_method: train
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_tiny_seed43-ce44969b/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_default_tiny_10shot_seed44-45ffbcae
+  overrides:
+    config: ../../../log/unifault/unifault_default_tiny_10shot_seed44-45ffbcae/args.yaml
+    output_run_dir: log/unifault/unifault_default_tiny_10shot_seed44-45ffbcae
+    stage: finetune
+    finetune_method: train
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_tiny_seed44-dcda3f98/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+# - name: unifault_default_tiny_1shot_seed42-12eb6071
+#   overrides:
+#     config: ../../../log/unifault/unifault_default_tiny_1shot_seed42-12eb6071/args.yaml
+#     output_run_dir: log/unifault/unifault_default_tiny_1shot_seed42-12eb6071
+#     stage: finetune
+#     finetune_method: train
+#     finetune_dataset_subdirs: true
+#     pretrained_path: log/unifault/unifault_default_tiny_seed42-93037bea/pretrain/best_pretrain.pt
+#     pretrained_run: ''
+#     finetune_data_ids:
+#     - SDUST_Bearing
+#     - SDUST_Gear
+# - name: unifault_default_tiny_1shot_seed43-1fd4d12c
+#   overrides:
+#     config: ../../../log/unifault/unifault_default_tiny_1shot_seed43-1fd4d12c/args.yaml
+#     output_run_dir: log/unifault/unifault_default_tiny_1shot_seed43-1fd4d12c
+#     stage: finetune
+#     finetune_method: train
+#     finetune_dataset_subdirs: true
+#     pretrained_path: log/unifault/unifault_default_tiny_seed43-ce44969b/pretrain/best_pretrain.pt
+#     pretrained_run: ''
+#     finetune_data_ids:
+#     - SDUST_Bearing
+#     - SDUST_Gear
+# - name: unifault_default_tiny_1shot_seed44-0d8728dd
+#   overrides:
+#     config: ../../../log/unifault/unifault_default_tiny_1shot_seed44-0d8728dd/args.yaml
+#     output_run_dir: log/unifault/unifault_default_tiny_1shot_seed44-0d8728dd
+#     stage: finetune
+#     finetune_method: train
+#     finetune_dataset_subdirs: true
+#     pretrained_path: log/unifault/unifault_default_tiny_seed44-dcda3f98/pretrain/best_pretrain.pt
+#     pretrained_run: ''
+#     finetune_data_ids:
+#     - SDUST_Bearing
+#     - SDUST_Gear
+- name: unifault_default_tiny_5shot_seed42-5d7ba8c5
+  overrides:
+    config: ../../../log/unifault/unifault_default_tiny_5shot_seed42-5d7ba8c5/args.yaml
+    output_run_dir: log/unifault/unifault_default_tiny_5shot_seed42-5d7ba8c5
+    stage: finetune
+    finetune_method: train
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_tiny_seed42-93037bea/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_default_tiny_5shot_seed43-636db60c
+  overrides:
+    config: ../../../log/unifault/unifault_default_tiny_5shot_seed43-636db60c/args.yaml
+    output_run_dir: log/unifault/unifault_default_tiny_5shot_seed43-636db60c
+    stage: finetune
+    finetune_method: train
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_tiny_seed43-ce44969b/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_default_tiny_5shot_seed44-5699a58d
+  overrides:
+    config: ../../../log/unifault/unifault_default_tiny_5shot_seed44-5699a58d/args.yaml
+    output_run_dir: log/unifault/unifault_default_tiny_5shot_seed44-5699a58d
+    stage: finetune
+    finetune_method: train
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_tiny_seed44-dcda3f98/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_default_tiny_seed42-93037bea
+  overrides:
+    config: ../../../log/unifault/unifault_default_tiny_seed42-93037bea/args.yaml
+    output_run_dir: log/unifault/unifault_default_tiny_seed42-93037bea
+    stage: finetune
+    finetune_method: train
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_tiny_seed42-93037bea/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_default_tiny_seed43-ce44969b
+  overrides:
+    config: ../../../log/unifault/unifault_default_tiny_seed43-ce44969b/args.yaml
+    output_run_dir: log/unifault/unifault_default_tiny_seed43-ce44969b
+    stage: finetune
+    finetune_method: train
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_tiny_seed43-ce44969b/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_default_tiny_seed44-dcda3f98
+  overrides:
+    config: ../../../log/unifault/unifault_default_tiny_seed44-dcda3f98/args.yaml
+    output_run_dir: log/unifault/unifault_default_tiny_seed44-dcda3f98
+    stage: finetune
+    finetune_method: train
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_tiny_seed44-dcda3f98/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_knn_10shot_small_seed42-4aaa4f01
+  overrides:
+    config: ../../../log/unifault/unifault_knn_10shot_small_seed42-4aaa4f01/args.yaml
+    output_run_dir: log/unifault/unifault_knn_10shot_small_seed42-4aaa4f01
+    stage: finetune
+    finetune_method: knn
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_seed42-9515bd26/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_knn_10shot_small_seed43-462e5d8b
+  overrides:
+    config: ../../../log/unifault/unifault_knn_10shot_small_seed43-462e5d8b/args.yaml
+    output_run_dir: log/unifault/unifault_knn_10shot_small_seed43-462e5d8b
+    stage: finetune
+    finetune_method: knn
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_seed43-e054efc2/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_knn_10shot_small_seed44-edd18bba
+  overrides:
+    config: ../../../log/unifault/unifault_knn_10shot_small_seed44-edd18bba/args.yaml
+    output_run_dir: log/unifault/unifault_knn_10shot_small_seed44-edd18bba
+    stage: finetune
+    finetune_method: knn
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_seed44-29ba4a4a/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_knn_10shot_tiny_seed42-178fa5bb
+  overrides:
+    config: ../../../log/unifault/unifault_knn_10shot_tiny_seed42-178fa5bb/args.yaml
+    output_run_dir: log/unifault/unifault_knn_10shot_tiny_seed42-178fa5bb
+    stage: finetune
+    finetune_method: knn
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_tiny_seed42-93037bea/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_knn_10shot_tiny_seed43-9d3576ba
+  overrides:
+    config: ../../../log/unifault/unifault_knn_10shot_tiny_seed43-9d3576ba/args.yaml
+    output_run_dir: log/unifault/unifault_knn_10shot_tiny_seed43-9d3576ba
+    stage: finetune
+    finetune_method: knn
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_tiny_seed43-ce44969b/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_knn_10shot_tiny_seed44-61de8629
+  overrides:
+    config: ../../../log/unifault/unifault_knn_10shot_tiny_seed44-61de8629/args.yaml
+    output_run_dir: log/unifault/unifault_knn_10shot_tiny_seed44-61de8629
+    stage: finetune
+    finetune_method: knn
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_tiny_seed44-dcda3f98/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_knn_1p_small_seed42-c6c67051
+  overrides:
+    config: ../../../log/unifault/unifault_knn_1p_small_seed42-c6c67051/args.yaml
+    output_run_dir: log/unifault/unifault_knn_1p_small_seed42-c6c67051
+    stage: finetune
+    finetune_method: knn
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_seed42-9515bd26/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_knn_1p_small_seed43-64b3f8a4
+  overrides:
+    config: ../../../log/unifault/unifault_knn_1p_small_seed43-64b3f8a4/args.yaml
+    output_run_dir: log/unifault/unifault_knn_1p_small_seed43-64b3f8a4
+    stage: finetune
+    finetune_method: knn
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_seed43-e054efc2/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_knn_1p_small_seed44-d40d1352
+  overrides:
+    config: ../../../log/unifault/unifault_knn_1p_small_seed44-d40d1352/args.yaml
+    output_run_dir: log/unifault/unifault_knn_1p_small_seed44-d40d1352
+    stage: finetune
+    finetune_method: knn
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_seed44-29ba4a4a/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_knn_1p_tiny_seed42-ca5736f2
+  overrides:
+    config: ../../../log/unifault/unifault_knn_1p_tiny_seed42-ca5736f2/args.yaml
+    output_run_dir: log/unifault/unifault_knn_1p_tiny_seed42-ca5736f2
+    stage: finetune
+    finetune_method: knn
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_tiny_seed42-93037bea/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_knn_1p_tiny_seed43-dd3b7a4d
+  overrides:
+    config: ../../../log/unifault/unifault_knn_1p_tiny_seed43-dd3b7a4d/args.yaml
+    output_run_dir: log/unifault/unifault_knn_1p_tiny_seed43-dd3b7a4d
+    stage: finetune
+    finetune_method: knn
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_tiny_seed43-ce44969b/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_knn_1p_tiny_seed44-3c306659
+  overrides:
+    config: ../../../log/unifault/unifault_knn_1p_tiny_seed44-3c306659/args.yaml
+    output_run_dir: log/unifault/unifault_knn_1p_tiny_seed44-3c306659
+    stage: finetune
+    finetune_method: knn
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_tiny_seed44-dcda3f98/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_knn_small_seed42-a8a7b6c1
+  overrides:
+    config: ../../../log/unifault/unifault_knn_small_seed42-a8a7b6c1/args.yaml
+    output_run_dir: log/unifault/unifault_knn_small_seed42-a8a7b6c1
+    stage: finetune
+    finetune_method: knn
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_seed42-9515bd26/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_knn_small_seed43-9d1fe4b7
+  overrides:
+    config: ../../../log/unifault/unifault_knn_small_seed43-9d1fe4b7/args.yaml
+    output_run_dir: log/unifault/unifault_knn_small_seed43-9d1fe4b7
+    stage: finetune
+    finetune_method: knn
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_seed43-e054efc2/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_knn_small_seed44-f91212e4
+  overrides:
+    config: ../../../log/unifault/unifault_knn_small_seed44-f91212e4/args.yaml
+    output_run_dir: log/unifault/unifault_knn_small_seed44-f91212e4
+    stage: finetune
+    finetune_method: knn
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_seed44-29ba4a4a/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_knn_tiny_seed42-614ac8da
+  overrides:
+    config: ../../../log/unifault/unifault_knn_tiny_seed42-614ac8da/args.yaml
+    output_run_dir: log/unifault/unifault_knn_tiny_seed42-614ac8da
+    stage: finetune
+    finetune_method: knn
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_tiny_seed42-93037bea/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_knn_tiny_seed43-8d9d316c
+  overrides:
+    config: ../../../log/unifault/unifault_knn_tiny_seed43-8d9d316c/args.yaml
+    output_run_dir: log/unifault/unifault_knn_tiny_seed43-8d9d316c
+    stage: finetune
+    finetune_method: knn
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_tiny_seed43-ce44969b/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear
+- name: unifault_knn_tiny_seed44-65b1b948
+  overrides:
+    config: ../../../log/unifault/unifault_knn_tiny_seed44-65b1b948/args.yaml
+    output_run_dir: log/unifault/unifault_knn_tiny_seed44-65b1b948
+    stage: finetune
+    finetune_method: knn
+    finetune_dataset_subdirs: true
+    pretrained_path: log/unifault/unifault_default_tiny_seed44-dcda3f98/pretrain/best_pretrain.pt
+    pretrained_run: ''
+    finetune_data_ids:
+    - SDUST_Bearing
+    - SDUST_Gear

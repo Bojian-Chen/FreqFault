@@ -292,6 +292,14 @@ def parse_run_args(argv=None):
     for index, experiment in enumerate(experiments, start=1):
         name, overrides = _experiment_overrides(experiment)
         defaults = dict(base_defaults)
+        experiment_config = str(overrides.get("config", "") or "").strip()
+        if experiment_config:
+            experiment_config = _sweep_relative_path(
+                sweep_args.sweep_config,
+                experiment_config,
+            )
+            defaults.update(_load_config_with_base(experiment_config))
+            overrides["config"] = experiment_config
         defaults.update(overrides)
 
         parser = build_parser()

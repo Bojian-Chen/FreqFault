@@ -100,3 +100,5 @@ pretrained_checkpoint: best
 run_name: ""
 output_dir: log
 save_logs: true
+fixed_run_name: true
+finetune_dataset_subdirs: true

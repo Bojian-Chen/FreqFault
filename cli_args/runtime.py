@@ -22,12 +22,45 @@ def add_runtime_arguments(parser):
     )
     checkpoint_group.add_argument("--output_dir", type=str, default="log")
     checkpoint_group.add_argument(
+        "--output_run_dir",
+        type=str,
+        default="",
+        help=(
+            "Exact run directory to reuse for outputs. When set, this takes "
+            "precedence over output_dir, model_arch, run_name, and hash-based "
+            "directory generation."
+        ),
+    )
+    checkpoint_group.add_argument(
         "--run_name",
         type=str,
         default="",
         help=(
             "Short human-readable run directory prefix. The final directory is "
             "run_name plus a short hash under output_dir/model_arch."
+        ),
+    )
+    checkpoint_group.add_argument(
+        "--fixed_run_name",
+        "--fixed-run-name",
+        dest="fixed_run_name",
+        action="store_true",
+        default=False,
+        help=(
+            "Use run_name (or the sweep experiment name) as the exact run "
+            "directory name without appending a hash. Existing directories "
+            "are reused."
+        ),
+    )
+    checkpoint_group.add_argument(
+        "--finetune_dataset_subdirs",
+        "--finetune-dataset-subdirs",
+        dest="finetune_dataset_subdirs",
+        action="store_true",
+        default=False,
+        help=(
+            "Always save fine-tuning results under finetune/<dataset>/, "
+            "including runs that contain only one fine-tuning dataset."
         ),
     )
     checkpoint_group.add_argument(

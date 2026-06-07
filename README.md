@@ -51,6 +51,49 @@ base_config: ../../base_configs/base_timefreq.yaml
 run_name: timefreq_default
 ```
 
+通用 base config 默认使用固定运行目录，不追加 hash，并始终按数据集保存
+fine-tuning 结果：
+
+```yaml
+fixed_run_name: true
+finetune_dataset_subdirs: true
+```
+
+这两个选项适用于普通预训练、普通 fine-tuning 和 KNN。重复运行相同
+`run_name` 或 sweep `name` 时会复用同一目录；同一数据集的同名结果文件
+会被覆盖。
+
+如果已有日志目录被手动重命名，使用 `output_run_dir` 显式指定完整目标
+目录。它的优先级高于自动目录名和 `fixed_run_name`：
+
+```yaml
+experiments:
+  - name: example
+    overrides:
+      output_run_dir: log/timefreq/my-renamed-run
+```
+
+也可以扫描现有日志目录，自动根据每个目录中的 `args.yaml` 生成普通
+fine-tuning sweep。例如为 TF-ProFM 的已有预训练和 K-shot 日志补跑
+`NEW_DATASET`：
+
+```bash
+python notebooks/generate_sweep_from_logs.py log/TF-ProFM \
+  --output configs/experiments/sweeps/tf_profm_existing.yaml \
+  --model_arch TF-ProFM \
+  --finetune_data_ids NEW_DATASET
+
+python main.py \
+  --sweep_config configs/experiments/sweeps/tf_profm_existing.yaml
+```
+
+源日志可以是 `stage: all` 或 `stage: finetune`，生成结果始终覆盖为
+`stage: finetune`。每个实验保留原 `finetune_method`，因此普通训练和
+KNN 可以存在于同一份生成的 sweep 中；使用 `--finetune_method` 时才会
+只筛选 `train` 或 `knn`。对于 `stage: all` 日志，生成器自动使用其
+`pretrain/best_pretrain.pt`。可以通过 `--model_arch`、
+`--source_stage`、`--finetune_shot` 和目录名称进一步筛选。
+
 如果要一条命令顺序跑多个实验，使用 `--sweep_config`：
 
 ```bash

@@ -814,6 +814,7 @@ def _ensure_test_split(dataloaders, role):
 
 def make_run_dirs(args, pretrain_data_ids, finetune_data_ids):
     timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    output_run_dir = str(getattr(args, "output_run_dir", "") or "").strip()
     requested_run_name = str(getattr(args, "run_name", "") or "").strip()
     sweep_name = str(getattr(args, "_sweep_name", "") or "").strip()
     if requested_run_name:
@@ -823,11 +824,29 @@ def make_run_dirs(args, pretrain_data_ids, finetune_data_ids):
     else:
         run_prefix = safe_tag("%s_%s_%s" % (args.stage, args.model_arch, args.model_size))
     run_prefix = _short_tag(run_prefix, max_length=72)
-    digest = _run_hash(args, pretrain_data_ids, finetune_data_ids, timestamp, run_prefix)
-    run_name = "%s-%s" % (run_prefix, digest)
-    args.run_name = run_name
-    args.arch_output_dir = os.path.join(args.output_dir, args.model_arch)
-    args.run_dir = os.path.join(args.arch_output_dir, run_name)
+    if output_run_dir:
+        digest = ""
+        args.run_dir = os.path.normpath(output_run_dir)
+        args.run_name = os.path.basename(args.run_dir)
+        args.arch_output_dir = os.path.dirname(args.run_dir)
+    elif getattr(args, "fixed_run_name", False):
+        digest = ""
+        run_name = run_prefix
+        args.run_name = run_name
+        args.arch_output_dir = os.path.join(args.output_dir, args.model_arch)
+        args.run_dir = os.path.join(args.arch_output_dir, run_name)
+    else:
+        digest = _run_hash(
+            args,
+            pretrain_data_ids,
+            finetune_data_ids,
+            timestamp,
+            run_prefix,
+        )
+        run_name = "%s-%s" % (run_prefix, digest)
+        args.run_name = run_name
+        args.arch_output_dir = os.path.join(args.output_dir, args.model_arch)
+        args.run_dir = os.path.join(args.arch_output_dir, run_name)
     args.pretrain_dir = os.path.join(args.run_dir, "pretrain")
     args.finetune_dir = os.path.join(args.run_dir, "finetune")
     if getattr(args, "save_logs", True):
@@ -837,7 +856,7 @@ def make_run_dirs(args, pretrain_data_ids, finetune_data_ids):
             args,
             os.path.join(args.run_dir, "run_info.txt"),
             extra_lines=[
-                "run_name: %s" % run_name,
+                "run_name: %s" % args.run_name,
                 "run_prefix: %s" % run_prefix,
                 "run_hash: %s" % digest,
                 "arch_output_dir: %s" % args.arch_output_dir,
@@ -1346,7 +1365,10 @@ def run(args):
             pretrained_path = result["best_path"] or pretrained_path
 
         if args.stage in ["finetune", "all"]:
-            split_outputs = len(finetune_data_ids) > 1
+            split_outputs = (
+                len(finetune_data_ids) > 1
+                or bool(getattr(args, "finetune_dataset_subdirs", False))
+            )
             for finetune_id in finetune_data_ids:
                 run_finetune_for_dataset(
                     args,
