@@ -169,12 +169,15 @@ python main.py \
   --stage finetune \
   --finetune_method knn \
   --knn_neighbors 5 \
+  --knn_feature_space backbone \
   --pretrained_path /path/to/best_pretrain.pt
 ```
 
 KNN 默认使用完整 val split、余弦相似度和 5 个近邻，预测 test split。
 结果保存在 `final_result.txt`，逐样本标签和预测保存在
 `knn_predictions.csv`。
+`--knn_feature_space projector` 可在支持的模型上使用预训练 projector 后的
+特征；当前主要用于 TimeFreq。
 
 使用 10-shot 训练集作为 reference set：
 
@@ -356,7 +359,10 @@ train data augmentation:
 --finetune_test_subset_ratio 1.0
 ```
 
-`--contrastive_projection_dim 0` 表示使用 `model_size` 对应的默认值。  
+`--contrastive_projection_dim 0` 对非 TimeFreq 表示使用 `model_size`
+对应的默认值。TimeFreq 不再从 `model_size` 推导任何分支维度或 projector
+维度，必须通过 `time_frequency_embed_dim`、`time_frequency_heads` 和
+`contrastive_projection_dim` 显式指定。
 `--contrastive_diff_sr_negatives` 打开后，NT-Xent 用 `raw_len / window_seconds`
 推断采样率，只把 batch 内采样率不同的样本作为负样本；默认关闭，保持标准
 batch 内全负样本行为。该功能依赖 batch 中存在 `raw_len` metadata；多通道

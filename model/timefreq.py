@@ -144,7 +144,7 @@ class TimeFrequencyBackbone(nn.Module, TimeFrequencyFeatureMixin):
         tail_gate = torch.tanh(self.freq_tail_scale).to(dtype=tail_feature.dtype)
         return freq_feature + tail_gate * tail_mask * tail_feature
 
-    def forward(self, batch):
+    def branch_features(self, batch):
         time_x, time_mask, freq_x, freq_mask, freq_tail_stats = self._unpack(batch)
         time_x, time_mask, batch_size, num_channels = _flatten_channel_samples(
             time_x,
@@ -178,7 +178,21 @@ class TimeFrequencyBackbone(nn.Module, TimeFrequencyFeatureMixin):
             freq_batch_size,
             freq_num_channels,
         )
+        return time_feature, freq_feature
+
+    def forward(self, batch):
+        time_feature, freq_feature = self.branch_features(batch)
         return torch.cat([time_feature, freq_feature], dim=1)
+
+    def projector_features(self, batch):
+        time_feature, freq_feature = self.branch_features(batch)
+        return torch.cat(
+            [
+                self.time_projector(time_feature),
+                self.freq_projector(freq_feature),
+            ],
+            dim=1,
+        )
 
     def predict(self, features):
         if self.head is None:

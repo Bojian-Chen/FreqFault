@@ -77,53 +77,71 @@ experiments:
     overrides: 
       seed: 42
       finetune_shot: 1
+      time_frequency_embed_dim: 64
+      time_frequency_heads: 2
       pretrained_path: "log/timefreq/timefreq_tiny_seed42-c5a8298f/pretrain/best_pretrain.pt"
 
   - name: timefreq_default_tiny_5shot_seed42
     overrides: 
       seed: 42
       finetune_shot: 5
+      time_frequency_embed_dim: 64
+      time_frequency_heads: 2
       pretrained_path: "log/timefreq/timefreq_tiny_seed42-c5a8298f/pretrain/best_pretrain.pt"
 
   - name: timefreq_default_tiny_10shot_seed42
     overrides: 
       seed: 42
       finetune_shot: 10
+      time_frequency_embed_dim: 64
+      time_frequency_heads: 2
       pretrained_path: "log/timefreq/timefreq_tiny_seed42-c5a8298f/pretrain/best_pretrain.pt"
 
   - name: timefreq_default_tiny_1shot_seed43
     overrides:
       seed: 43
       finetune_shot: 1
+      time_frequency_embed_dim: 64
+      time_frequency_heads: 2
       pretrained_path: "log/timefreq/timefreq_tiny_seed43-cab814d6/pretrain/best_pretrain.pt"
 
   - name: timefreq_default_tiny_5shot_seed43
     overrides:
       seed: 43
       finetune_shot: 5
+      time_frequency_embed_dim: 64
+      time_frequency_heads: 2
       pretrained_path: "log/timefreq/timefreq_tiny_seed43-cab814d6/pretrain/best_pretrain.pt"
 
   - name: timefreq_default_tiny_10shot_seed43
     overrides:
       seed: 43
       finetune_shot: 10
+      time_frequency_embed_dim: 64
+      time_frequency_heads: 2
       pretrained_path: "log/timefreq/timefreq_tiny_seed43-cab814d6/pretrain/best_pretrain.pt"
 
   - name: timefreq_default_tiny_1shot_seed44
     overrides:
       seed: 44
       finetune_shot: 1
+      time_frequency_embed_dim: 64
+      time_frequency_heads: 2
       pretrained_path: "log/timefreq/timefreq_tiny_seed44-227c4e4c/pretrain/best_pretrain.pt"
 
   - name: timefreq_default_tiny_5shot_seed44
     overrides:
       seed: 44
       finetune_shot: 5
+      time_frequency_embed_dim: 64
+      time_frequency_heads: 2
       pretrained_path: "log/timefreq/timefreq_tiny_seed44-227c4e4c/pretrain/best_pretrain.pt"
 
   - name: timefreq_default_tiny_10shot_seed44
     overrides:
       seed: 44
       finetune_shot: 10
+      time_frequency_embed_dim: 64
+      time_frequency_heads: 2
       pretrained_path: "log/timefreq/timefreq_tiny_seed44-227c4e4c/pretrain/best_pretrain.pt"
 

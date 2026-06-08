@@ -152,6 +152,7 @@ def _collect_knn_features(args, model, loader, device, phase):
     else:
         limit = args.limit_val_batches
     description = "KNN %s features" % phase
+    feature_space = str(getattr(args, "knn_feature_space", "backbone"))
 
     for _, batch, _ in iter_batches(
         loader,
@@ -162,7 +163,19 @@ def _collect_knn_features(args, model, loader, device, phase):
         x, y = _batch_to_xy(batch, device, args)
         with torch.no_grad():
             with autocast_context(args, device):
-                batch_features = model.classify(x)
+                if feature_space == "backbone":
+                    batch_features = model.classify(x)
+                elif feature_space == "projector":
+                    if not hasattr(model, "projector_features"):
+                        raise ValueError(
+                            "knn_feature_space=projector is not supported by %s"
+                            % type(model).__name__
+                        )
+                    batch_features = model.projector_features(x)
+                else:
+                    raise ValueError(
+                        "Unsupported knn_feature_space: %s" % feature_space
+                    )
         if batch_features.ndim != 2:
             raise ValueError(
                 "KNN features must have shape [B, D], got %s"

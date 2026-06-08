@@ -31,6 +31,7 @@ def run_core_lines(args):
         "knn_neighbors: %d" % int(getattr(args, "knn_neighbors", 5)),
         "knn_reference_split: %s"
         % getattr(args, "knn_reference_split", "val"),
+        "knn_feature_space: %s" % getattr(args, "knn_feature_space", "backbone"),
         "eval_batch_size: %d" % int(getattr(args, "eval_batch_size", 0)),
         "pretrain_train_subset_ratio: %.8g"
         % float(getattr(args, "pretrain_train_subset_ratio", 1.0)),

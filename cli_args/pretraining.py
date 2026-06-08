@@ -9,7 +9,8 @@ def add_pretraining_arguments(parser):
         default=0,
         help=(
             "Contrastive only: output dimension of projection heads. "
-            "Use 0 for the model-size default."
+            "Use 0 for the model-size default on non-TimeFreq models; "
+            "TimeFreq requires an explicit positive value."
         ),
     )
     group.add_argument(

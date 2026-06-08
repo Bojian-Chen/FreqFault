@@ -60,6 +60,30 @@ SPLIT_NAMES = ("train", "val", "test")
 
 
 def apply_model_config(args):
+    if args.model_arch == "timefreq":
+        time_frequency_embed_dim = int(getattr(args, "time_frequency_embed_dim", 0))
+        time_frequency_heads = int(getattr(args, "time_frequency_heads", 0))
+        contrastive_projection_dim = int(
+            getattr(args, "contrastive_projection_dim", 0)
+        )
+        if time_frequency_embed_dim <= 0:
+            raise ValueError(
+                "timefreq requires explicit time_frequency_embed_dim > 0"
+            )
+        if time_frequency_heads <= 0:
+            raise ValueError("timefreq requires explicit time_frequency_heads > 0")
+        if contrastive_projection_dim <= 0:
+            raise ValueError(
+                "timefreq requires explicit contrastive_projection_dim > 0"
+            )
+        args.embed_dim = time_frequency_embed_dim
+        args.heads = time_frequency_heads
+        args.depth = max(
+            int(getattr(args, "time_transformer_layers", 1)),
+            int(getattr(args, "freq_transformer_layers", 1)),
+        )
+        return
+
     config = MODEL_CONFIGS[args.model_size]
     for key, value in config.items():
         if key == "contrastive_projection_dim" and int(getattr(args, key, 0)) > 0:

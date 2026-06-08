@@ -41,6 +41,16 @@ def add_optimization_arguments(parser):
         ),
     )
     group.add_argument(
+        "--knn_feature_space",
+        choices=["backbone", "projector"],
+        default="backbone",
+        help=(
+            "Feature source for --finetune_method knn. backbone uses the "
+            "normal fine-tuning feature before classifier; projector uses "
+            "pretraining projection-head outputs when the model supports it."
+        ),
+    )
+    group.add_argument(
         "--pretrain_train_subset_ratio",
         type=float,
         default=1.0,
