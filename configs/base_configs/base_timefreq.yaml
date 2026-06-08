@@ -6,7 +6,6 @@
 
 stage: all
 model_arch: timefreq
-model_size: tiny
 
 pretrain_data_dir: /home/xyc3090/data1/PHMFD-data-prepocessing/Process_data/
 finetune_data_dir: /home/xyc3090/data1/PHMFD-data-prepocessing/Process_data/

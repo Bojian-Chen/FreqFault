@@ -110,6 +110,9 @@ class TimeOnlyBackbone(nn.Module, TimeFrequencyFeatureMixin):
     def classify(self, batch):
         return self.predict(self.forward(batch))
 
+    def projector_features(self, batch):
+        return self.time_projector(self.forward(batch))
+
     def cl_pretrain(self, batch):
         time_x, time_mask = self._unpack(batch)
         x_aug1 = _masked_time_shift(

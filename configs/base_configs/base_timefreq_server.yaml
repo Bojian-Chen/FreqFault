@@ -6,7 +6,6 @@
 
 stage: all
 model_arch: timefreq
-model_size: tiny
 
 pretrain_data_dir: data/Process_data/Process_data
 finetune_data_dir: data/Process_data/Process_data

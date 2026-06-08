@@ -8,7 +8,6 @@ base_config: ../../base_configs/base_timefreq_server.yaml
 base:
   stage: finetune
   model_arch: timefreq
-  model_size: tiny
   time_data_normalize: sample_minmax
   freq_data_normalize: sample_minmax
   augment_methods: []
@@ -24,19 +23,16 @@ experiments:
   - name: timefreq_knn_10shot_small_seed42
     overrides:
       seed: 42
-      model_size: small
       pretrained_path: log/timefreq/timefreq_default/pretrain/best_pretrain.pt
 
   - name: timefreq_knn_10shot_small_seed43
     overrides:
       seed: 43
-      model_size: small
       pretrained_path: log/timefreq/timefreq_default-6b078855/pretrain/best_pretrain.pt
 
   - name: timefreq_knn_10shot_small_seed44
     overrides:
       seed: 44
-      model_size: small
       pretrained_path: log/timefreq/timefreq_default-46ac1766/pretrain/best_pretrain.pt
 
   - name: timefreq_knn_10shot_tiny_seed42
