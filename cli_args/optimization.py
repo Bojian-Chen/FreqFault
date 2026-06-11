@@ -129,6 +129,15 @@ def add_optimization_arguments(parser):
         help="Fine-tuning learning rate.",
     )
     group.add_argument(
+        "--finetune_backbone_lr_scale",
+        type=float,
+        default=1.0,
+        help=(
+            "Backbone learning-rate multiplier during fine-tuning. The "
+            "classifier head continues to use finetune_lr."
+        ),
+    )
+    group.add_argument(
         "--finetune_weight_decay",
         type=float,
         default=1e-5,

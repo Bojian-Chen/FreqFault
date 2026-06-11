@@ -1,0 +1,17 @@
+# Lightweight supervised C-Transformer baseline.
+# A small multi-layer CNN produces ordered tokens for a shallow Transformer.
+
+base_config: base_cnn_baselines.yaml
+
+stage: finetune
+model_arch: C-Transformer
+
+c_transformer_input_len: 2048
+c_transformer_cnn_channels: "8,16,32"
+c_transformer_kernel_sizes: "15,7,3"
+c_transformer_strides: "4,2,4"
+c_transformer_d_model: 64
+c_transformer_heads: 4
+c_transformer_layers: 2
+c_transformer_ffn_multiplier: 2
+dropout: 0.1

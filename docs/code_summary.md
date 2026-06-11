@@ -34,6 +34,14 @@ time_only -> TPFFT 当前时域分支
 freq_only -> TPFFT 当前频域分支
 timefreq  -> TPFFT 时域 + 频域双分支
 stft_vit  -> STFT 分带 ViT 分支
+TF-ProFM  -> BearingGearboxFM 随机频域 patch + ContrastCluster
+WDCNN     -> 监督一维 CNN baseline
+QCNN      -> 监督 QCNN baseline
+LSTM      -> 随机局部 patch LSTM baseline
+C-Transformer -> 多层 CNN tokenizer + 无 CLS Transformer baseline
+HSE       -> 随机物理时间/通道 patch tokenizer + UniFault Transformer
+short_window_adapted_fisher
+          -> 短窗口 log-STFT patch Transformer
 ```
 
 模型由 `model/factory.py` 创建：
@@ -48,6 +56,15 @@ timefreq  -> model/timefreq.py::TimeFrequencyBackbone
 
 stft_vit  -> STFTViTBackbone
 unifault  -> Transformer_bkbone / MaskedAutoencoderTimeSeries
+TF-ProFM  -> TFProFMBackbone
+WDCNN     -> WDCNNBackbone
+QCNN      -> QCNNBackbone
+LSTM      -> LSTMBaselineBackbone
+C-Transformer -> CTransformerBackbone
+HSE       -> HSEBackbone
+short_window_adapted_fisher
+          -> ShortWindowAdaptedFISHER
+          -> MaskedShortWindowAdaptedFISHER (pretrain_method=mae)
 ```
 
 共享实现拆分为：
@@ -84,6 +101,10 @@ freq_only + patch_fft / fft_patch_conv    -> input_domain=time_masked
 timefreq + global_fft                     -> input_domain=timefreq
 timefreq + patch_fft / fft_patch_conv     -> input_domain=time_masked
 stft_vit                                  -> input_domain=stft
+TF-ProFM                                  -> input_domain=time
+WDCNN/QCNN/LSTM/C-Transformer             -> input_domain=time
+HSE                                       -> input_domain=time_masked
+short_window_adapted_fisher                -> input_domain=time_masked
 ```
 
 对应 transform/collate：
@@ -145,6 +166,27 @@ stft_vit:
   -> STFTSpectrogram
   -> pad_stft_collate
   -> stft_x/stft_bin_mask/stft_band_mask/stft_freqs/y
+
+TF-ProFM/WDCNN/QCNN/LSTM/C-Transformer:
+  ToChannelFirst
+  -> normalization
+  -> short samples resampled and long samples truncated to model input length
+  -> fixed-length collate
+
+HSE:
+  ToChannelFirst
+  -> normalization
+  -> no resampling
+  -> pad_time_collate
+  -> model randomly samples a fixed number of physical-time/channel patches
+
+short_window_adapted_fisher:
+  ToChannelFirst
+  -> normalization
+  -> no resampling
+  -> pad_time_collate
+  -> model infers sampling rate from raw_len/window_seconds
+  -> model-side physical-time STFT
 ```
 
 mask 语义统一为：
@@ -175,6 +217,26 @@ finetune:
 `timefreq` 会分别对时域和频域分支执行上述通道 mean，再拼接
 `[time_feature, freq_feature]`。`stft_vit` 在 STFT 图上同样按通道展开后
 独立编码，再对通道 feature mean 融合。
+
+其他 baseline 的通道处理：
+
+```text
+WDCNN/QCNN/C-Transformer:
+  per-channel shared encoder -> channel mean
+
+LSTM:
+  per-channel random local patches -> shared LSTM -> channel mean
+
+HSE:
+  tokenizer directly samples up to hse_patch_size_c physical channels
+  and concatenates physical time values
+
+short_window_adapted_fisher pretrain:
+  collate expands [B, C, L] -> [sum(C_i), 1, L]
+
+short_window_adapted_fisher downstream:
+  shared spectrogram encoder per channel -> valid-channel mean
+```
 
 因此，单通道预训练 checkpoint 加载到多通道微调模型时，输入投影层 shape
 保持一致，可以匹配加载；分类头仍按微调类别重新初始化。
@@ -277,8 +339,9 @@ time_x/time_mask
 `--pretrain_method` 控制预训练目标：
 
 ```text
-contrastive: unifault/time_only/freq_only/timefreq/stft_vit
-mae:         unifault/time_only/freq_only/stft_vit
+contrastive: unifault/time_only/freq_only/timefreq/stft_vit/HSE
+mae:         unifault/time_only/freq_only/stft_vit/short_window_adapted_fisher
+contrastcluster: TF-ProFM
 ```
 
 `timefreq` 保持跨模态 contrastive 预训练，不支持 MAE。选择
@@ -328,6 +391,14 @@ stft_x -> STFT augmentation view2 -> band CLS feature -> stft_projector -> z2
 NTXentLoss(z1, z2)
 ```
 
+`HSE`：
+
+```text
+original signal -> random physical-time/channel patches -> z1
+scale+jitter signal -> independently sampled HSE patches -> z2
+NTXentLoss(z1, z2)
+```
+
 MAE 路径：
 
 ```text
@@ -357,6 +428,16 @@ stft_vit:
   -> random mask valid patches in valid bands
   -> per-band ViT encoder visible patches
   -> MAE decoder reconstruct masked log-STFT patches
+
+short_window_adapted_fisher:
+  single-channel raw signal
+  -> log1p magnitude STFT, remove DC
+  -> fit to [1, 600, 16]
+  -> 16x4 patches, 152 tokens after frequency-grid padding
+  -> random mask valid tokens
+  -> shared Transformer
+  -> linear head reconstructs 64 values per masked patch
+  -> MSE over masked valid patches only
 ```
 
 多卡 DDP 预训练时，`z1/z2` 或 `z_time/z_freq` 会跨卡 `all_gather`，
@@ -409,6 +490,24 @@ patch_fft / fft_patch_conv:
 -> Linear(D -> num_classes)
 ```
 
+设置 `timefreq_fusion=learned_gate` 时，改为显式的样本级门控融合：
+
+```text
+time_feature -> identity-initialized adapter ----\
+                                                   weighted sum -> [B, D]
+freq_feature -> identity-initialized adapter ----/
+
+concat raw branch features
+-> gate MLP
+-> softmax [w_time, w_freq]
+-> weighted sum
+-> single-branch classifier
+```
+
+门控初始输出两路各 0.5。fusion 和 classifier 属于下游任务参数，使用完整
+`finetune_lr`；branch backbone 继续受 `finetune_backbone_lr_scale` 控制。
+该模式需要标签训练，与 `finetune_method=knn` 不兼容。
+
 `stft_vit`：
 
 ```text
@@ -426,6 +525,12 @@ per-band STFT patch tokens
 fine-tune 加载预训练 checkpoint 时，使用 `load_matching_weights()` 只加载形状匹配
 的参数。分类头通常新初始化。预训练 projector 会被冻结，避免 DDP 在微调阶段因
 unused parameters 报错。
+
+`finetune_method=knn` 时不训练分类头。trainer 构建 `num_classes=0` 的模型，
+冻结全部参数，分别抽取 reference split 和 test split 的 backbone feature，
+进行 L2 normalization 后按余弦相似度执行 KNN。`knn_reference_split=train`
+可配合 `finetune_shot` 使用 `train_Kshot`；`finetune_shot=0` 保持
+`train_1p` 优先的旧查找逻辑。
 
 ## 9. STFT-ViT
 
@@ -463,7 +568,48 @@ freq position = log1p(Hz) / log1p(max_band_edge_hz)
 
 每个频带加入固定数量 learnable CLS token，最终拼接所有频带 CLS token 作为样本特征。
 
-## 10. Trainer
+## 10. Short-Window Adapted-FISHER
+
+该模型不对原始信号重采样。每个样本使用自己的采样率：
+
+```text
+sampling_rate = raw_len / 0.1s
+win_length = int(0.025s * sampling_rate)
+hop_length = int(0.005s * sampling_rate)
+n_fft = win_length
+center = False
+```
+
+处理流程：
+
+```text
+raw [B, C, L]
+-> log1p(abs(STFT)), remove DC
+-> crop/pad frequency to 600
+-> center-crop/pad time to 16
+-> pad frequency grid 600 -> 608
+-> Conv2d patch embedding, patch=16x4, stride=16x4
+-> 38x4=152 tokens
+-> learnable 2D frequency/time position embeddings
+-> 4-layer, 4-head Transformer, D=128
+-> masked mean pooling, no CLS token
+-> feature [B, 128]
+```
+
+默认 `base_fisher.yaml` 使用单通道 masked-MSE 预训练和 5-NN：
+
+```text
+pretrain_method=mae
+mae_mask_ratio=0.5
+finetune_method=knn
+knn_feature_space=backbone
+knn_reference_split=train
+finetune_shot=0
+```
+
+详细说明见 `docs/short_window_adapted_fisher.md`。
+
+## 11. Trainer
 
 训练流程在 `trainer/trainer.py`：
 
@@ -496,7 +642,7 @@ finetune test  -> eval_batch_size if > 0 else finetune_batch_size
 
 DDP 下 fine-tune 的 loss、accuracy、macro-F1 会跨卡汇总。
 
-## 11. 日志与输出
+## 12. 日志与输出
 
 输出目录按 `model_arch` 分组：
 
@@ -507,19 +653,27 @@ output_dir/
   timefreq/
   stft_vit/
   unifault/
+  TF-ProFM/
+  WDCNN/
+  QCNN/
+  LSTM/
+  C-Transformer/
+  HSE/
+  short_window_adapted_fisher/
 ```
 
-run 目录使用短 `run_name` 前缀和短 hash，详细超参数保存在
-`args.yaml` 和 `run_info.txt`：
+共享配置默认设置 `fixed_run_name=true`，因此 run 目录直接使用短
+`run_name`。关闭该选项时才追加短 hash；`output_run_dir` 可显式覆盖两者：
 
 ```text
-{run_name_or_sweep_name}-{hash}
+fixed_run_name=true:  {run_name_or_sweep_name}
+fixed_run_name=false: {run_name_or_sweep_name}-{hash}
 ```
 
 示例：
 
 ```text
-log/timefreq/timefreq_default-1a2b3c4d/
+log/timefreq/timefreq_default/
 ```
 
 每个 run 会保存：
@@ -535,7 +689,10 @@ finetune/best_finetune.pt
 finetune/final_result.txt
 ```
 
-## 12. 关键参数
+KNN 不生成 `best_finetune.pt`，而是在数据集目录写入
+`final_result.txt` 和 `knn_predictions.csv`。
+
+## 13. 关键参数
 
 按适用范围：
 
@@ -555,6 +712,9 @@ time_only/timefreq:
   --time_patch_attention
   --time_transformer_layers
 
+timefreq fine-tuning:
+  --timefreq_fusion {concat,learned_gate}
+
 freq_only/timefreq:
   --freq_max_bins
   --freq_patch_size
@@ -571,6 +731,17 @@ stft_vit only:
   --stft_patch_time_frames
   --stft_cls_tokens
   --stft_transformer_layers
+
+short_window adapted-FISHER only:
+  --fisher_stft_window_seconds
+  --fisher_stft_hop_seconds
+  --fisher_freq_max_bins
+  --fisher_target_time_frames
+  --fisher_patch_freq_size
+  --fisher_patch_time_size
+  --fisher_embed_dim
+  --fisher_depth
+  --fisher_heads
 
 contrastive only:
   --contrastive_projection_dim
@@ -593,7 +764,7 @@ mae only:
 模型：
 
 ```text
---model_arch {unifault,time_only,freq_only,timefreq,stft_vit}
+--model_arch {unifault,time_only,freq_only,timefreq,stft_vit,TF-ProFM,WDCNN,QCNN,LSTM,C-Transformer,HSE,short_window_adapted_fisher}
 --model_size {tiny,small,base}
 --contrastive_projection_dim 0
 --contrastive_temperature 0.07
@@ -637,7 +808,11 @@ STFT-ViT：
 --eval_batch_size 512
 --pretrain_epochs 5
 --finetune_epochs 200
---pretrain_method {contrastive,mae}
+--pretrain_method {contrastive,mae,contrastcluster,time_fft_recon}
+--finetune_method {train,knn}
+--knn_neighbors 5
+--knn_reference_split {val,train}
+--knn_feature_space {backbone,projector}
 --mae_mask_ratio 0.5
 --mae_decoder_embed_dim 128
 --mae_decoder_depth 2
@@ -666,5 +841,5 @@ STFT-ViT：
 --num_workers 16
 ```
 
-对于 parquet 数据，代码会强制 `num_workers=0`，避免多 worker 复制 parquet
-row-group cache 导致内存过高。
+parquet 数据默认使用 `parquet_num_workers=0` 以控制内存；需要提高吞吐时可
+显式设置 worker 数和每个 worker 的 `parquet_cache_row_groups`。

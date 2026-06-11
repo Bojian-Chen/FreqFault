@@ -59,6 +59,20 @@ MODEL_CONFIGS = {
 SPLIT_NAMES = ("train", "val", "test")
 
 
+def _positive_int_csv(value, name):
+    try:
+        values = [
+            int(item.strip())
+            for item in str(value).split(",")
+            if item.strip()
+        ]
+    except ValueError as exc:
+        raise ValueError("%s must contain comma-separated integers" % name) from exc
+    if not values or any(item <= 0 for item in values):
+        raise ValueError("%s must contain positive integers" % name)
+    return values
+
+
 def apply_model_config(args):
     if args.model_arch == "timefreq":
         time_frequency_embed_dim = int(getattr(args, "time_frequency_embed_dim", 0))
@@ -164,6 +178,20 @@ def configure_model_arch(args):
             raise ValueError("window_seconds must be > 0 for %s" % args.model_arch)
     elif args.model_arch == "timefreq":
         args.input_domain = "time_masked" if freq_tokenizer in model_fft_tokenizers else "timefreq"
+        fusion_mode = str(getattr(args, "timefreq_fusion", "concat"))
+        if fusion_mode not in ["concat", "learned_gate"]:
+            raise ValueError(
+                "timefreq_fusion must be concat or learned_gate"
+            )
+        if (
+            fusion_mode == "learned_gate"
+            and getattr(args, "finetune_method", "train") == "knn"
+        ):
+            raise ValueError(
+                "timefreq_fusion=learned_gate requires "
+                "finetune_method=train because the fusion gate is learned "
+                "from target labels"
+            )
         if args.pretrain_method == "mae":
             raise ValueError(
                 "timefreq uses cross-modal contrastive pretraining; "
@@ -203,6 +231,159 @@ def configure_model_arch(args):
             raise ValueError("tf_profm_patch_len cannot exceed tf_profm_input_len")
         if args.tf_profm_d_model % args.tf_profm_heads != 0:
             raise ValueError("tf_profm_d_model must be divisible by tf_profm_heads")
+    elif args.model_arch in ["WDCNN", "QCNN"]:
+        args.input_domain = "time"
+        if getattr(args, "stage", "finetune") != "finetune":
+            raise ValueError(
+                "%s is a supervised baseline and supports stage=finetune only"
+                % args.model_arch
+            )
+        if int(args.cnn_baseline_input_len) <= 0:
+            raise ValueError("cnn_baseline_input_len must be > 0")
+        if int(args.cnn_baseline_embedding_dim) <= 0:
+            raise ValueError("cnn_baseline_embedding_dim must be > 0")
+    elif args.model_arch == "LSTM":
+        args.input_domain = "time"
+        if getattr(args, "stage", "finetune") != "finetune":
+            raise ValueError(
+                "LSTM is a supervised baseline and supports stage=finetune only"
+            )
+        positive_fields = [
+            "lstm_input_len",
+            "lstm_patch_len",
+            "lstm_num_patches",
+            "lstm_d_model",
+            "lstm_layers",
+            "lstm_feature_dim",
+            "lstm_head_hidden",
+        ]
+        for field in positive_fields:
+            if int(getattr(args, field)) <= 0:
+                raise ValueError("%s must be > 0" % field)
+    elif args.model_arch == "C-Transformer":
+        args.input_domain = "time"
+        if getattr(args, "stage", "finetune") != "finetune":
+            raise ValueError(
+                "C-Transformer is a supervised baseline and supports "
+                "stage=finetune only"
+            )
+        positive_fields = [
+            "c_transformer_input_len",
+            "c_transformer_d_model",
+            "c_transformer_heads",
+            "c_transformer_layers",
+            "c_transformer_ffn_multiplier",
+        ]
+        for field in positive_fields:
+            if int(getattr(args, field)) <= 0:
+                raise ValueError("%s must be > 0" % field)
+        if args.c_transformer_d_model % args.c_transformer_heads != 0:
+            raise ValueError(
+                "c_transformer_d_model must be divisible by "
+                "c_transformer_heads"
+            )
+        channels = _positive_int_csv(
+            args.c_transformer_cnn_channels,
+            "c_transformer_cnn_channels",
+        )
+        kernels = _positive_int_csv(
+            args.c_transformer_kernel_sizes,
+            "c_transformer_kernel_sizes",
+        )
+        strides = _positive_int_csv(
+            args.c_transformer_strides,
+            "c_transformer_strides",
+        )
+        if not (len(channels) == len(kernels) == len(strides)):
+            raise ValueError(
+                "C-Transformer CNN channels, kernel sizes, and strides must "
+                "have the same number of entries"
+            )
+    elif args.model_arch == "HSE":
+        args.input_domain = "time_masked"
+        if getattr(args, "stage", "all") not in [
+            "pretrain",
+            "finetune",
+            "all",
+        ]:
+            raise ValueError(
+                "HSE stage must be pretrain, finetune, or all"
+            )
+        if (
+            getattr(args, "stage", "all") in ["pretrain", "all"]
+            and args.pretrain_method != "contrastive"
+        ):
+            raise ValueError("HSE pretraining requires pretrain_method=contrastive")
+        positive_fields = [
+            "hse_patch_size_l",
+            "hse_patch_size_c",
+            "hse_num_patches",
+        ]
+        for field in positive_fields:
+            if int(getattr(args, field)) <= 0:
+                raise ValueError("%s must be > 0" % field)
+        if float(args.window_seconds) <= 0:
+            raise ValueError("window_seconds must be > 0 for HSE")
+    elif args.model_arch == "short_window_adapted_fisher":
+        args.input_domain = "time_masked"
+        if getattr(args, "stage", "all") not in [
+            "pretrain",
+            "finetune",
+            "all",
+        ]:
+            raise ValueError(
+                "ShortWindowAdaptedFISHER stage must be pretrain, "
+                "finetune, or all"
+            )
+        if (
+            getattr(args, "stage", "all") in ["pretrain", "all"]
+            and args.pretrain_method != "mae"
+        ):
+            raise ValueError(
+                "ShortWindowAdaptedFISHER pretraining requires "
+                "pretrain_method=mae"
+            )
+        positive_fields = [
+            "fisher_stft_window_seconds",
+            "fisher_stft_hop_seconds",
+            "fisher_freq_max_bins",
+            "fisher_target_time_frames",
+            "fisher_patch_freq_size",
+            "fisher_patch_time_size",
+            "fisher_embed_dim",
+            "fisher_depth",
+            "fisher_heads",
+            "fisher_mlp_ratio",
+        ]
+        for field in positive_fields:
+            if float(getattr(args, field)) <= 0:
+                raise ValueError("%s must be > 0" % field)
+        if (
+            int(args.fisher_target_time_frames)
+            % int(args.fisher_patch_time_size)
+            != 0
+        ):
+            raise ValueError(
+                "fisher_patch_time_size must divide "
+                "fisher_target_time_frames"
+            )
+        if (
+            int(args.fisher_freq_max_bins)
+            < int(args.fisher_patch_freq_size)
+        ):
+            raise ValueError(
+                "fisher_freq_max_bins must be at least "
+                "fisher_patch_freq_size"
+            )
+        if int(args.fisher_embed_dim) % int(args.fisher_heads) != 0:
+            raise ValueError(
+                "fisher_embed_dim must be divisible by fisher_heads"
+            )
+        if float(args.window_seconds) <= 0:
+            raise ValueError(
+                "window_seconds must be > 0 for "
+                "ShortWindowAdaptedFISHER"
+            )
     else:
         raise ValueError("Unsupported model_arch: %s" % args.model_arch)
 
@@ -210,11 +391,27 @@ def configure_model_arch(args):
 def _resample_target_len(args):
     if args.model_arch == "TF-ProFM":
         return int(args.tf_profm_input_len)
+    if args.model_arch in ["WDCNN", "QCNN"]:
+        return int(args.cnn_baseline_input_len)
+    if args.model_arch == "LSTM":
+        return int(args.lstm_input_len)
+    if args.model_arch == "C-Transformer":
+        return int(args.c_transformer_input_len)
+    if args.model_arch == "HSE":
+        return 0
+    if args.model_arch == "short_window_adapted_fisher":
+        return 0
     return int(args.unifault_resample_len)
 
 
 def _time_length_mode(args):
-    if args.model_arch == "TF-ProFM":
+    if args.model_arch in [
+        "TF-ProFM",
+        "WDCNN",
+        "QCNN",
+        "LSTM",
+        "C-Transformer",
+    ]:
         return "resample_short_truncate_long"
     return "resample"
 
@@ -675,7 +872,11 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
             stft_stride_seconds=args.stft_stride_seconds,
             stft_band_edges_hz=args.stft_band_edges_hz,
         )
-        flatten_pretrain_channels = not require_targets
+        flatten_pretrain_channels = (
+            not require_targets
+            and args.model_arch
+            not in ["HSE"]
+        )
         if args.input_domain == "fft_mag":
             collate_fn = functools.partial(
                 pad_frequency_collate,
@@ -686,6 +887,9 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
             collate_fn = functools.partial(
                 pad_time_collate,
                 flatten_channels=flatten_pretrain_channels,
+                repeat_channels_to_max=(
+                    args.model_arch == "HSE"
+                ),
             )
         elif args.input_domain == "timefreq":
             collate_fn = functools.partial(
@@ -702,6 +906,9 @@ def build_dataloaders(args, device, data_dir, data_ids, require_targets):
             collate_fn = functools.partial(
                 pad_time_collate,
                 flatten_channels=flatten_pretrain_channels,
+                repeat_channels_to_max=(
+                    args.model_arch == "HSE"
+                ),
             )
         else:
             collate_fn = None
@@ -807,6 +1014,27 @@ def infer_data_shape(args, train_loader, infer_labels=True):
         raise ValueError(
             "seq_len (%d) must equal tf_profm_input_len (%d)"
             % (args.seq_len, args.tf_profm_input_len)
+        )
+    if (
+        args.model_arch in ["WDCNN", "QCNN"]
+        and args.seq_len != args.cnn_baseline_input_len
+    ):
+        raise ValueError(
+            "seq_len (%d) must equal cnn_baseline_input_len (%d)"
+            % (args.seq_len, args.cnn_baseline_input_len)
+        )
+    if args.model_arch == "LSTM" and args.seq_len != args.lstm_input_len:
+        raise ValueError(
+            "seq_len (%d) must equal lstm_input_len (%d)"
+            % (args.seq_len, args.lstm_input_len)
+        )
+    if (
+        args.model_arch == "C-Transformer"
+        and args.seq_len != args.c_transformer_input_len
+    ):
+        raise ValueError(
+            "seq_len (%d) must equal c_transformer_input_len (%d)"
+            % (args.seq_len, args.c_transformer_input_len)
         )
 
 
@@ -934,6 +1162,20 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
         input_parts.append("tf_profm_input_len=%d" % args.tf_profm_input_len)
         input_parts.append("tf_profm_patch_len=%d" % args.tf_profm_patch_len)
         input_parts.append("tf_profm_num_patches=%d" % args.tf_profm_num_patches)
+    if args.model_arch in ["WDCNN", "QCNN"]:
+        input_parts.append(
+            "cnn_baseline_input_len=%d" % args.cnn_baseline_input_len
+        )
+    if args.model_arch == "LSTM":
+        input_parts.append("lstm_input_len=%d" % args.lstm_input_len)
+    if args.model_arch == "C-Transformer":
+        input_parts.append(
+            "c_transformer_input_len=%d" % args.c_transformer_input_len
+        )
+    if args.model_arch == "HSE":
+        input_parts.append("variable_length=true")
+    if args.model_arch == "short_window_adapted_fisher":
+        input_parts.append("variable_length=true")
     print("  Input: %s" % " ".join(input_parts))
     print(
         "  Model: arch=%s size=%s embed_dim=%d heads=%d depth=%d contrastive_projection_dim=%d"
@@ -955,6 +1197,11 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
                     getattr(args, "time_patch_attention", "lipm_mhsa"),
                     args.time_transformer_layers,
                 )
+            )
+        if args.model_arch == "timefreq":
+            print(
+                "  Time-frequency fusion: %s"
+                % getattr(args, "timefreq_fusion", "concat")
             )
         if args.model_arch in ["freq_only", "timefreq"]:
             print(
@@ -1021,6 +1268,84 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
                 args.tf_profm_feature_dim,
             )
         )
+    if args.model_arch in ["WDCNN", "QCNN"]:
+        print(
+            "  %s: len=%d embedding_dim=%d channel_fusion=mean"
+            % (
+                args.model_arch,
+                args.cnn_baseline_input_len,
+                args.cnn_baseline_embedding_dim,
+            )
+        )
+    if args.model_arch == "LSTM":
+        print(
+            "  LSTM: len=%d patch=%d num_patches=%d d_model=%d "
+            "layers=%d feature_dim=%d channel_fusion=mean"
+            % (
+                args.lstm_input_len,
+                args.lstm_patch_len,
+                args.lstm_num_patches,
+                args.lstm_d_model,
+                args.lstm_layers,
+                args.lstm_feature_dim,
+            )
+        )
+    if args.model_arch == "C-Transformer":
+        print(
+            "  C-Transformer: len=%d cnn_channels=%s kernels=%s strides=%s "
+            "d_model=%d layers=%d heads=%d channel_fusion=mean"
+            % (
+                args.c_transformer_input_len,
+                args.c_transformer_cnn_channels,
+                args.c_transformer_kernel_sizes,
+                args.c_transformer_strides,
+                args.c_transformer_d_model,
+                args.c_transformer_layers,
+                args.c_transformer_heads,
+            )
+        )
+    if args.model_arch == "HSE":
+        print(
+            "  HSE: len=variable patch_L=%d patch_C=%d num_patches=%d "
+            "embed_dim=%d layers=%d heads=%d"
+            % (
+                args.hse_patch_size_l,
+                args.hse_patch_size_c,
+                args.hse_num_patches,
+                args.embed_dim,
+                args.depth,
+                args.heads,
+            )
+        )
+    if args.model_arch == "short_window_adapted_fisher":
+        print(
+            "  Short-window adapted-FISHER: STFT window=%.4fs hop=%.4fs "
+            "spectrogram=%dx%d patch=%dx%d tokens=%d "
+            "embed_dim=%d layers=%d heads=%d"
+            % (
+                args.fisher_stft_window_seconds,
+                args.fisher_stft_hop_seconds,
+                args.fisher_freq_max_bins,
+                args.fisher_target_time_frames,
+                args.fisher_patch_freq_size,
+                args.fisher_patch_time_size,
+                (
+                    (
+                        int(args.fisher_freq_max_bins)
+                        + int(args.fisher_patch_freq_size)
+                        - 1
+                    )
+                    // int(args.fisher_patch_freq_size)
+                    * (
+                        int(args.fisher_target_time_frames)
+                        // int(args.fisher_patch_time_size)
+                    )
+                ),
+                args.fisher_embed_dim,
+                args.fisher_depth,
+                args.fisher_heads,
+            )
+        )
     effective_augment_methods = args.augment_methods
     if getattr(args, "finetune_method", "train") == "knn":
         effective_augment_methods = []
@@ -1070,13 +1395,14 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
     )
     print(
         "  Optim: pretrain_lr=%.4g pretrain_weight_decay=%.4g scheduler=%s warmup_ratio=%.2f "
-        "finetune_lr=%.4g finetune_weight_decay=%.4g grad_clip=%.2f"
+        "finetune_lr=%.4g backbone_lr_scale=%.4g finetune_weight_decay=%.4g grad_clip=%.2f"
         % (
             args.lr,
             args.weight_decay,
             args.lr_scheduler,
             args.warmup_ratio,
             args.finetune_lr,
+            args.finetune_backbone_lr_scale,
             args.finetune_weight_decay,
             args.gradient_clip_val,
         )
@@ -1096,6 +1422,32 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
         print("  UniFault resample len: %s" % args.unifault_resample_len)
     if args.model_arch == "TF-ProFM":
         print("  TF-ProFM resample len: %s" % args.tf_profm_input_len)
+    if args.model_arch in ["WDCNN", "QCNN"]:
+        print(
+            "  %s input len: %s (resample short, truncate long)"
+            % (args.model_arch, args.cnn_baseline_input_len)
+        )
+    if args.model_arch == "LSTM":
+        print(
+            "  LSTM input len: %s (resample short, truncate long)"
+            % args.lstm_input_len
+        )
+    if args.model_arch == "C-Transformer":
+        print(
+            "  C-Transformer input len: %s "
+            "(resample short, truncate long)"
+            % args.c_transformer_input_len
+        )
+    if args.model_arch == "HSE":
+        print(
+            "  HSE input length: variable "
+            "(no resampling; random patches use valid time_mask)"
+        )
+    if args.model_arch == "short_window_adapted_fisher":
+        print(
+            "  Short-window adapted-FISHER input length: variable "
+            "(no resampling; sampling rate is derived from raw_len/0.1s)"
+        )
     print("  Output: %s" % args.run_dir)
     if role.startswith("Fine-tuning"):
         print("  Fine-tune output: %s" % args.finetune_dir)

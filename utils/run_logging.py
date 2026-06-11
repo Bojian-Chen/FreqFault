@@ -50,6 +50,8 @@ def run_core_lines(args):
         "pretrain_lr_scheduler: %s" % getattr(args, "lr_scheduler", "none"),
         "pretrain_warmup_ratio: %.8g" % float(getattr(args, "warmup_ratio", 0.0)),
         "finetune_lr: %.8g" % float(getattr(args, "finetune_lr", 0.0)),
+        "finetune_backbone_lr_scale: %.8g"
+        % float(getattr(args, "finetune_backbone_lr_scale", 1.0)),
         "finetune_weight_decay: %.8g"
         % float(getattr(args, "finetune_weight_decay", 0.0)),
         "train_acc_patience_before_val: %d"
@@ -73,6 +75,11 @@ def run_core_lines(args):
             % getattr(args, "time_patch_attention", "lipm_mhsa")
         )
         lines.append("time_transformer_layers: %d" % args.time_transformer_layers)
+    if args.model_arch == "timefreq":
+        lines.append(
+            "timefreq_fusion: %s"
+            % getattr(args, "timefreq_fusion", "concat")
+        )
     if args.model_arch in ["freq_only", "timefreq"]:
         lines.append("freq_max_bins: %d" % args.freq_max_bins)
         lines.append(
@@ -112,6 +119,69 @@ def run_core_lines(args):
             "tf_profm_temperature: %.8g" % args.tf_profm_temperature,
             "tf_profm_time_shift: %d" % args.tf_profm_time_shift,
             "tf_profm_noise_std: %.8g" % args.tf_profm_noise_std,
+        ])
+    if args.model_arch in ["WDCNN", "QCNN"]:
+        lines.extend([
+            "cnn_baseline_input_len: %d" % args.cnn_baseline_input_len,
+            "cnn_baseline_embedding_dim: %d"
+            % args.cnn_baseline_embedding_dim,
+        ])
+    if args.model_arch == "LSTM":
+        lines.extend([
+            "lstm_input_len: %d" % args.lstm_input_len,
+            "lstm_patch_len: %d" % args.lstm_patch_len,
+            "lstm_num_patches: %d" % args.lstm_num_patches,
+            "lstm_d_model: %d" % args.lstm_d_model,
+            "lstm_layers: %d" % args.lstm_layers,
+            "lstm_feature_dim: %d" % args.lstm_feature_dim,
+            "lstm_head_hidden: %d" % args.lstm_head_hidden,
+            "lstm_activation: %s" % args.lstm_activation,
+        ])
+    if args.model_arch == "C-Transformer":
+        lines.extend([
+            "c_transformer_input_len: %d" % args.c_transformer_input_len,
+            "c_transformer_cnn_channels: %s"
+            % args.c_transformer_cnn_channels,
+            "c_transformer_kernel_sizes: %s"
+            % args.c_transformer_kernel_sizes,
+            "c_transformer_strides: %s" % args.c_transformer_strides,
+            "c_transformer_d_model: %d" % args.c_transformer_d_model,
+            "c_transformer_heads: %d" % args.c_transformer_heads,
+            "c_transformer_layers: %d" % args.c_transformer_layers,
+            "c_transformer_ffn_multiplier: %d"
+            % args.c_transformer_ffn_multiplier,
+        ])
+    if args.model_arch == "HSE":
+        lines.extend([
+            "hse_variable_length: true",
+            "hse_patch_size_l: %d" % args.hse_patch_size_l,
+            "hse_patch_size_c: %d" % args.hse_patch_size_c,
+            "hse_num_patches: %d" % args.hse_num_patches,
+        ])
+    if args.model_arch == "short_window_adapted_fisher":
+        lines.extend([
+            "fisher_baseline: short-window adapted-FISHER",
+            "fisher_official_model: false",
+            "fisher_pretraining_objective: single-channel masked patch MSE",
+            "fisher_variable_length: true",
+            "fisher_stft_window_seconds: %.8g"
+            % args.fisher_stft_window_seconds,
+            "fisher_stft_hop_seconds: %.8g"
+            % args.fisher_stft_hop_seconds,
+            "fisher_freq_max_bins: %d" % args.fisher_freq_max_bins,
+            "fisher_target_time_frames: %d"
+            % args.fisher_target_time_frames,
+            "fisher_patch_freq_size: %d"
+            % args.fisher_patch_freq_size,
+            "fisher_patch_time_size: %d"
+            % args.fisher_patch_time_size,
+            "fisher_embed_dim: %d" % args.fisher_embed_dim,
+            "fisher_depth: %d" % args.fisher_depth,
+            "fisher_heads: %d" % args.fisher_heads,
+            "fisher_mlp_ratio: %d" % args.fisher_mlp_ratio,
+            "fisher_dropout: %.8g" % args.fisher_dropout,
+            "fisher_attention_dropout: %.8g"
+            % args.fisher_attention_dropout,
         ])
     return lines
 

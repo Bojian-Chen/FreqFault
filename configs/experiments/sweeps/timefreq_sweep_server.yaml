@@ -1,6 +1,6 @@
 # Time-frequency multi-run sweep.
 # Run with:
-#   python main.py --sweep_config configs/experiments/sweeps/timefreq_sweep.yaml
+#   python main.py --sweep_config configs/experiments/sweeps/timefreq_sweep_server.yaml
 #
 # This file uses both modes:
 # - experiments: manually named one-off runs
@@ -10,14 +10,44 @@ base_config: ../../base_configs/base_timefreq_server.yaml
 base:
   # Keep this sweep manageable for trial runs. Override from CLI if needed:
   #   python main.py --sweep_config configs/experiments/sweeps/timefreq_sweep.yaml --pretrain_epochs 5
-  time_data_normalize: sample_minmax
+  time_data_normalize: none
   freq_data_normalize: sample_minmax
+  time_self_contrast_weight: 0.0
+  # time_frequency_embed_dim: 96
+  # time_frequency_heads: 3
+  stage: pretrain
 
 experiments:
-  - name: timefreq_seed43
+  # - name: timefreq_small_seed42
+  #   overrides: 
+  #     seed: 42
+      
+  - name: timefreq_small_seed43
     overrides: 
       seed: 43
+      time_frequency_embed_dim: 96
+      time_frequency_heads: 3
 
-  - name: timefreq_seed44
+  - name: timefreq_small_seed44
     overrides: 
       seed: 44
+      time_frequency_embed_dim: 96
+      time_frequency_heads: 3
+
+  - name: timefreq_tiny_seed42
+    overrides: 
+      seed: 42
+      time_frequency_embed_dim: 64
+      time_frequency_heads: 2
+
+  - name: timefreq_tiny_seed43
+    overrides: 
+      seed: 43
+      time_frequency_embed_dim: 64
+      time_frequency_heads: 2
+
+  - name: timefreq_tiny_seed44
+    overrides: 
+      seed: 44
+      time_frequency_embed_dim: 64
+      time_frequency_heads: 2

@@ -9,13 +9,8 @@
 #   "configs/experiments/sweeps/timefreq_sens_existing.yaml"
 # )python notebooks/generate_sweep_from_logs.py log/timefreq   --output configs/experiments/sweeps/timefreq_sens_existing.yaml   --name_contains sens   --finetune_data_ids SDUST_Gear SDUST_Bearing
 SWEEPS=(
-  # "configs/experiments/sweeps/timefreq_k_shot.yaml"
-  "configs/experiments/sweeps/timefreq_knn_1p.yaml"
-  "configs/experiments/sweeps/timefreq_knn_10shot.yaml"
-  "configs/experiments/sweeps/timefreq_knn.yaml"
-  "configs/experiments/sweeps/timefreq_ab_existing.yaml"
-  "configs/experiments/sweeps/timefreq_existing.yaml"
-  "configs/experiments/sweeps/timefreq_sens_existing.yaml"
+  "configs/experiments/sensitivity/timefreq_sensitivity_server.yaml"
+  "configs/experiments/sensitivity/timefreq_sensitivity_server_finetune.yaml"
 )
 
 if [[ "$#" -gt 0 ]]; then

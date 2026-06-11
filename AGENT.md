@@ -21,6 +21,10 @@ current CLI organization and the checks that should be run after edits.
   `time_only`, `freq_only`, and `timefreq`.
 - `docs/timefreq_strategy_notes.md`: strategy notes for reviewing the
   time/frequency method evolution and drafting paper sections.
+- `docs/short_window_adapted_fisher.md`: adapted-FISHER STFT tokenization,
+  masked-MSE pretraining, checkpoint transfer, and KNN evaluation.
+- `notebooks/visualize_timefreq.md`: feature and frequency-attribution
+  visualization examples.
 
 ## CLI Argument Layout
 
@@ -47,10 +51,16 @@ Put the rest of the arguments in `cli_args/`:
   branch arguments, including optional branch-local model dimension overrides.
 - `cli_args/stft_vit.py`: STFT-ViT-only arguments.
 - `cli_args/tf_profm.py`: TF-ProFM-only arguments.
+- `cli_args/cnn_baselines.py`: WDCNN/QCNN input and feature dimensions.
+- `cli_args/lstm_baseline.py`: random-patch LSTM arguments.
+- `cli_args/c_transformer.py`: CNN tokenizer and Transformer arguments.
+- `cli_args/hse.py`: HSE random physical-time patch arguments.
+- `cli_args/fisher.py`: short-window adapted-FISHER STFT, patch, and
+  Transformer arguments.
 - `cli_args/pretraining.py`: pretraining objective arguments, including
   contrastive, MAE, and `time_fft_recon`.
 - `cli_args/optimization.py`: batch sizes, epochs, optimizer, scheduler,
-  gradient clipping, and early stopping.
+  gradient clipping, early stopping, and KNN evaluation.
 - `cli_args/runtime.py`: checkpoint/output paths, device/DDP settings,
   precision, and debug batch limits.
 
@@ -75,6 +85,20 @@ When adding a new architecture:
 
 Do not rename existing CLI flags unless all saved `args.yaml`, README examples,
 and scripts are updated together.
+
+Current architecture-specific training contracts:
+
+- `WDCNN`, `QCNN`, `LSTM`, and `C-Transformer` are supervised-only baselines.
+- `HSE` supports contrastive pretraining followed by neural fine-tuning.
+- `short_window_adapted_fisher` uses single-channel masked spectrogram-patch
+  MSE pretraining. Its default config freezes the pretrained encoder and
+  evaluates backbone features with KNN.
+- `timefreq_fusion: learned_gate` is supervised target-label fusion. Keep it
+  out of KNN configs; `fusion.*` and `head.*` must use the task learning rate,
+  while branch parameters follow `finetune_backbone_lr_scale`.
+- For `stage: all`, the fine-tuning/KNN phase must consume the
+  `best_pretrain.pt` produced by the same run when no external checkpoint is
+  configured.
 
 ## Config Loading Contract
 
@@ -119,13 +143,18 @@ Server-specific paths and device lists belong in `*_server.yaml` base configs.
 For multi-GPU YAML configs, keep `devices` as a comma-separated string such as
 `"0,1,2,3"`.
 
+`finetune_method: knn` still runs through the framework's `finetune` stage
+directory, but it performs no gradient updates. `knn_reference_split: train`
+with `finetune_shot: 0` follows the legacy data lookup and uses `train_1p` when
+available.
+
 ## Logging Layout
 
 The default output root is now `log`, not `log/TPFFT`. Runs are grouped by
 architecture:
 
 ```text
-log/timefreq/<run_name>-<hash>/
+log/timefreq/<run_name>/
   args.yaml
   run_info.txt
   pretrain/
@@ -135,7 +164,9 @@ log/timefreq/<run_name>-<hash>/
 `--run_name` is a short human-readable prefix. In sweeps, the experiment
 `name` is used as the prefix when `run_name` is empty. Full data IDs and detailed
 arguments should live in `args.yaml` and `run_info.txt`, not in the directory
-name.
+name. The shared configs currently set `fixed_run_name: true`; when it is
+disabled, the directory becomes `<run_name>-<hash>`. `output_run_dir` overrides
+both layouts.
 
 ## Validation Commands
 
@@ -203,6 +234,29 @@ python main.py \
 ```
 
 Only run full training when explicitly needed.
+
+For a pretrain-to-KNN architecture, cover both phases in one smoke test:
+
+```bash
+python main.py \
+  --config configs/experiments/single_runs/fisher_default.yaml \
+  --device cpu \
+  --pretrain_data_ids CWRU \
+  --finetune_data_ids PU \
+  --pretrain_epochs 1 \
+  --pretrain_batch_size 2 \
+  --finetune_batch_size 2 \
+  --eval_batch_size 2 \
+  --limit_train_batches 1 \
+  --limit_val_batches 1 \
+  --limit_test_batches 1 \
+  --num_workers 0 \
+  --parquet_num_workers 0 \
+  --no_save_logs
+```
+
+Check that the MSE checkpoint loads into the KNN extractor without missing
+encoder tensors and that both reference and test features have shape `[B, D]`.
 
 ## Parquet DataLoader Notes
 

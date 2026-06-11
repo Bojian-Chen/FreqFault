@@ -1,0 +1,74 @@
+# One-factor-at-a-time sensitivity runs for selecting time-frequency parameters.
+# Run with:
+#   python main.py --sweep_config configs/experiments/sensitivity/timefreq_sensitivity_server_finetune.yaml
+#
+# This file intentionally uses manual experiments instead of a matrix. Each run
+# changes one parameter from the server baseline, so the result is easier to
+# attribute.
+
+base_config: ../../base_configs/base_timefreq_server.yaml
+
+# Sensitivity runs are usually used for parameter selection, so the defaults
+# below keep them cheaper than final ablations. Increase/remove these values
+# once the candidate range is narrowed.
+base:
+  time_data_normalize: none
+  freq_data_normalize: sample_minmax
+  time_self_contrast_weight: 0.0
+  stage: finetune
+  model_arch: time_only
+  eval_batch_size: 64
+experiments:
+
+  # Number of non-DC FFT bins kept as transformer tokens.
+  - name: sens_freq_bins_400
+    overrides:
+      freq_max_bins: 400
+      pretrained_path: log/timefreq/sens_freq_bins_400/pretrain/best_pretrain.pt
+
+  # - name: sens_freq_bins_500
+  #   overrides:
+  #     freq_max_bins: 500
+  #     pretrained_path: log/timefreq/sens_freq_bins_500/pretrain/best_pretrain.pt
+  # - name: sens_freq_bins_600
+  #   overrides:
+  #     freq_max_bins: 600
+  #     pretrained_path: log/timefreq/sens_freq_bins_600/pretrain/best_pretrain.pt
+
+  # - name: sens_freq_bins_650
+  #   overrides:
+  #     freq_max_bins: 650
+  #     pretrained_path: log/timefreq/sens_freq_bins_650/pretrain/best_pretrain.pt
+
+  - name: sens_freq_bins_700
+    overrides:
+      freq_max_bins: 700
+      pretrained_path: log/timefreq/sens_freq_bins_700/pretrain/best_pretrain.pt
+
+  - name: sens_freq_bins_800
+    overrides:
+      freq_max_bins: 800
+      pretrained_path: log/timefreq/sens_freq_bins_800/pretrain/best_pretrain.pt
+
+  - name: sens_freq_bins_900
+    overrides:
+      freq_max_bins: 900
+      pretrained_path: log/timefreq/sens_freq_bins_900/pretrain/best_pretrain.pt
+
+  # - name: sens_freq_bins_1000
+  #   overrides:
+  #     freq_max_bins: 1000
+  #     pretrained_path: log/timefreq/sens_freq_bins_1000/pretrain/best_pretrain.pt
+
+  # Time patch duration. Shorter patches increase token count and memory.
+  # - name: sens_time_patch_0p003125
+  #   overrides:
+  #     time_patch_seconds: 0.003125
+
+  # - name: sens_time_patch_0p00625
+  #   overrides:
+  #     time_patch_seconds: 0.00625
+
+  # - name: sens_time_patch_0p0125
+  #   overrides:
+  #     time_patch_seconds: 0.0125

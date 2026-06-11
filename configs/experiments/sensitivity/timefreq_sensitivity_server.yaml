@@ -12,9 +12,10 @@ base_config: ../../base_configs/base_timefreq_server.yaml
 # below keep them cheaper than final ablations. Increase/remove these values
 # once the candidate range is narrowed.
 base:
-    time_data_normalize: sample_minmax
-    freq_data_normalize: sample_minmax
-
+  time_data_normalize: none
+  freq_data_normalize: sample_minmax
+  time_self_contrast_weight: 0.0
+  stage: pretrain
 experiments:
 
   # Number of non-DC FFT bins kept as transformer tokens.
@@ -33,16 +34,51 @@ experiments:
   # - name: sens_freq_bins_650
   #   overrides:
   #     freq_max_bins: 650
-      
-  # Time patch duration. Shorter patches increase token count and memory.
-  - name: sens_time_patch_0p003125
+
+  # - name: sens_freq_bins_700
+  #   overrides:
+  #     freq_max_bins: 700
+  #     pretrain_batch_size: 128
+
+  # - name: sens_freq_bins_800
+  #   overrides:
+  #     freq_max_bins: 800
+  #     pretrain_batch_size: 128
+
+  # - name: sens_freq_bins_900
+  #   overrides:
+  #     freq_max_bins: 900
+  #     pretrain_batch_size: 128
+
+  - name: sens_freq_bins_900
     overrides:
-      time_patch_seconds: 0.003125
+      freq_max_bins: 900
+      pretrained_path: log/timefreq/sens_freq_bins_900/pretrain/best_pretrain.pt
+      eval_batch_size: 64
+      stage: finetune
+      model_arch: freq_only
+
+  # - name: sens_freq_bins_1000
+  #   overrides:
+  #     freq_max_bins: 1000
+  #     pretrain_batch_size: 128
+
+  # - name: sens_freq_bins_1000
+  #   overrides:
+  #     freq_max_bins: 1000
+  #     pretrained_path: log/timefreq/sens_freq_bins_1000/pretrain/best_pretrain.pt
+  #     eval_batch_size: 64
+  #     stage: finetune
+  #     model_arch: freq_only
+  # Time patch duration. Shorter patches increase token count and memory.
+  # - name: sens_time_patch_0p003125
+  #   overrides:
+  #     time_patch_seconds: 0.003125
 
   # - name: sens_time_patch_0p00625
   #   overrides:
   #     time_patch_seconds: 0.00625
 
-  - name: sens_time_patch_0p0125
-    overrides:
-      time_patch_seconds: 0.0125
+  # - name: sens_time_patch_0p0125
+  #   overrides:
+  #     time_patch_seconds: 0.0125

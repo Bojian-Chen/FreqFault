@@ -1,5 +1,12 @@
 import copy
 
+from model.c_transformer import CTransformerBackbone
+from model.cnn_baselines import QCNNBackbone
+from model.cnn_baselines import WDCNNBackbone
+from model.hse import HSEBackbone
+from model.lstm_baseline import LSTMBaselineBackbone
+from model.short_window_adapted_fisher import MaskedShortWindowAdaptedFISHER
+from model.short_window_adapted_fisher import ShortWindowAdaptedFISHER
 from model.mae import MaskedAutoencoderTimeSeries
 from model.mae import MaskedAutoencoderFrequencyOnly
 from model.mae import MaskedAutoencoderSTFTViT
@@ -52,5 +59,38 @@ def build_model(args, num_classes=None, for_pretraining=False):
         if for_pretraining and model_args.pretrain_method != "contrastcluster":
             raise ValueError("TF-ProFM pretraining requires --pretrain_method contrastcluster")
         return TFProFMBackbone(model_args)
+
+    if getattr(model_args, "model_arch", "unifault") == "WDCNN":
+        if for_pretraining:
+            raise ValueError("WDCNN is a supervised fine-tuning baseline")
+        return WDCNNBackbone(model_args)
+
+    if getattr(model_args, "model_arch", "unifault") == "QCNN":
+        if for_pretraining:
+            raise ValueError("QCNN is a supervised fine-tuning baseline")
+        return QCNNBackbone(model_args)
+
+    if getattr(model_args, "model_arch", "unifault") == "LSTM":
+        if for_pretraining:
+            raise ValueError("LSTM is a supervised fine-tuning baseline")
+        return LSTMBaselineBackbone(model_args)
+
+    if getattr(model_args, "model_arch", "unifault") == "C-Transformer":
+        if for_pretraining:
+            raise ValueError(
+                "C-Transformer is a supervised fine-tuning baseline"
+            )
+        return CTransformerBackbone(model_args)
+
+    if getattr(model_args, "model_arch", "unifault") == "HSE":
+        return HSEBackbone(model_args)
+
+    if (
+        getattr(model_args, "model_arch", "unifault")
+        == "short_window_adapted_fisher"
+    ):
+        if for_pretraining and model_args.pretrain_method == "mae":
+            return MaskedShortWindowAdaptedFISHER(model_args)
+        return ShortWindowAdaptedFISHER(model_args)
 
     raise ValueError("Unsupported model_arch: %s" % model_args.model_arch)

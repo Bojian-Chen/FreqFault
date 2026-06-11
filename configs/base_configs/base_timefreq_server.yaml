@@ -33,9 +33,6 @@ finetune_data_ids:
   - MCC5-THU-Motor
   - SDUST_Bearing
   - SDUST_Gear
-  # - M01
-  # - M02
-  # - M03
 
 data_normalize: none
 time_data_normalize: none
@@ -64,6 +61,7 @@ time_patch_attention: mha
 time_transformer_layers: 4
 time_frequency_embed_dim: 128
 time_frequency_heads: 4
+timefreq_fusion: concat
 
 pretrain_method: contrastive
 contrastive_projection_dim: 16

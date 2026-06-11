@@ -1,0 +1,7 @@
+# Multi-layer CNN tokenizer plus Transformer supervised baseline.
+# Run with:
+#   python main.py --config configs/experiments/single_runs/c_transformer_default.yaml
+
+base_config: ../../base_configs/base_c_transformer.yaml
+
+run_name: c_transformer_default

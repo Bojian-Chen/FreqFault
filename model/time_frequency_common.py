@@ -165,7 +165,7 @@ class HarmonicPoPEEncoderLayer(nn.Module):
         ).unsqueeze(0)
         return harmonic_bias
 
-    def forward(self, x, token_mask=None):
+    def forward(self, x, token_mask=None, return_attention=False):
         batch_size, seq_len, _ = x.shape
         residual = x
         x_norm = self.norm1(x)
@@ -208,6 +208,8 @@ class HarmonicPoPEEncoderLayer(nn.Module):
         x = x + self.dropout(self.ffn(self.norm2(x)))
         if token_mask is not None:
             x = x.masked_fill(~token_mask.unsqueeze(-1), 0.0)
+        if return_attention:
+            return x, attn
         return x
 
 
@@ -240,16 +242,27 @@ class HarmonicPoPEEncoder(nn.Module):
         )
         self.norm = nn.LayerNorm(int(embed_dim))
 
-    def forward(self, src, src_key_padding_mask=None):
+    def forward(self, src, src_key_padding_mask=None, return_attentions=False):
         token_mask = None
         if src_key_padding_mask is not None:
             token_mask = ~src_key_padding_mask.to(device=src.device, dtype=torch.bool)
         x = src
+        attentions = []
         for layer in self.layers:
-            x = layer(x, token_mask=token_mask)
+            if return_attentions:
+                x, attention = layer(
+                    x,
+                    token_mask=token_mask,
+                    return_attention=True,
+                )
+                attentions.append(attention)
+            else:
+                x = layer(x, token_mask=token_mask)
         x = self.norm(x)
         if token_mask is not None:
             x = x.masked_fill(~token_mask.unsqueeze(-1), 0.0)
+        if return_attentions:
+            return x, attentions
         return x
 
 
@@ -331,6 +344,47 @@ def _make_dual_classifier(embed_dim, num_classes, dropout):
         nn.Dropout(p=dropout),
         nn.Linear(embed_dim, num_classes),
     )
+
+
+class LearnedGatedFusion(nn.Module):
+    """Sample-wise learned fusion for time and frequency branch features."""
+
+    def __init__(self, embed_dim, dropout):
+        super().__init__()
+        embed_dim = int(embed_dim)
+        self.time_adapter = nn.Linear(embed_dim, embed_dim)
+        self.freq_adapter = nn.Linear(embed_dim, embed_dim)
+        self.gate = nn.Sequential(
+            nn.LayerNorm(2 * embed_dim),
+            nn.Linear(2 * embed_dim, embed_dim),
+            nn.GELU(),
+            nn.Dropout(p=float(dropout)),
+            nn.Linear(embed_dim, 2),
+        )
+        nn.init.eye_(self.time_adapter.weight)
+        nn.init.zeros_(self.time_adapter.bias)
+        nn.init.eye_(self.freq_adapter.weight)
+        nn.init.zeros_(self.freq_adapter.bias)
+        nn.init.zeros_(self.gate[-1].weight)
+        nn.init.zeros_(self.gate[-1].bias)
+
+    def forward(self, time_feature, freq_feature, return_weights=False):
+        if time_feature.shape != freq_feature.shape:
+            raise ValueError(
+                "Learned fusion expects matching branch features, got %s and %s"
+                % (tuple(time_feature.shape), tuple(freq_feature.shape))
+            )
+        gate_input = torch.cat([time_feature, freq_feature], dim=1)
+        weights = torch.softmax(self.gate(gate_input), dim=1)
+        time_feature = self.time_adapter(time_feature)
+        freq_feature = self.freq_adapter(freq_feature)
+        fused = (
+            weights[:, 0:1] * time_feature
+            + weights[:, 1:2] * freq_feature
+        )
+        if return_weights:
+            return fused, weights
+        return fused
 
 
 def _masked_time_shift(x, time_mask=None, shift_ratio=0.05):

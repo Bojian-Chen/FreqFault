@@ -398,6 +398,46 @@ def _freeze_pretraining_projectors(model):
     return frozen
 
 
+def _finetune_parameter_groups(model, finetune_lr, backbone_lr_scale):
+    backbone_lr_scale = float(backbone_lr_scale)
+    if backbone_lr_scale <= 0:
+        raise ValueError("finetune_backbone_lr_scale must be > 0")
+
+    classifier_parameters = []
+    backbone_parameters = []
+    for name, parameter in model.named_parameters():
+        if not parameter.requires_grad:
+            continue
+        if (
+            name.startswith("head.")
+            or ".head." in name
+            or name.startswith("fusion.")
+            or ".fusion." in name
+        ):
+            classifier_parameters.append(parameter)
+        else:
+            backbone_parameters.append(parameter)
+
+    if backbone_lr_scale == 1.0 or not classifier_parameters:
+        return [
+            {
+                "params": backbone_parameters + classifier_parameters,
+                "lr": float(finetune_lr),
+            }
+        ]
+
+    return [
+        {
+            "params": backbone_parameters,
+            "lr": float(finetune_lr) * backbone_lr_scale,
+        },
+        {
+            "params": classifier_parameters,
+            "lr": float(finetune_lr),
+        },
+    ]
+
+
 def _run_epoch(args, model, loader, device, phase, epoch=None,
                total_epochs=None, optimizer=None, scaler=None,
                trainable_parameters=None,
@@ -547,8 +587,11 @@ def train_finetuning(args, train_loader, val_loader, test_loader, device,
         model = wrap_model(_FinetuneDDPAdapter(model), device)
 
     optimizer = torch.optim.AdamW(
-        model.parameters(),
-        lr=float(args.finetune_lr),
+        _finetune_parameter_groups(
+            model,
+            args.finetune_lr,
+            getattr(args, "finetune_backbone_lr_scale", 1.0),
+        ),
         weight_decay=float(args.finetune_weight_decay),
     )
     scaler = make_grad_scaler(args, device)

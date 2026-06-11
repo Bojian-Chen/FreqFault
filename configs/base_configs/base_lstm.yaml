@@ -1,0 +1,93 @@
+# Reproduced BearingGearboxFM random-patch LSTM supervised baseline.
+#
+# Length handling:
+# - L < lstm_input_len: linear resampling
+# - L > lstm_input_len: truncate the first points
+
+stage: finetune
+model_arch: LSTM
+model_size: tiny
+
+pretrain_data_dir: /home/xyc3090/data1/PHMFD-data-prepocessing/Process_data/
+finetune_data_dir: /home/xyc3090/data1/PHMFD-data-prepocessing/Process_data/
+pretrain_data_ids: []
+finetune_data_ids:
+  - PU
+  - SEU_Bearing
+  - SEU_Gear
+  - HUST_Gearbox
+  - WT
+  - MCC5-THU-Motor
+  - SDUST_Gear
+  - SDUST_Bearing
+
+data_normalize: sample_zscore
+time_data_normalize: sample_zscore
+freq_fft_source_normalize: none
+freq_data_normalize: none
+augment_methods: []
+augment_jitter_std: 0.1
+augment_scale_std: 0.1
+augment_shift_ratio: 0.1
+augment_probability: 0.5
+
+lstm_input_len: 2048
+lstm_patch_len: 256
+lstm_num_patches: 16
+lstm_d_model: 256
+lstm_layers: 3
+lstm_feature_dim: 4096
+lstm_head_hidden: 256
+lstm_activation: relu
+dropout: 0.1
+window_seconds: 0.1
+
+pretrain_method: contrastive
+contrastive_projection_dim: 16
+contrastive_temperature: 0.07
+contrastive_diff_sr_negatives: false
+
+pretrain_train_subset_ratio: 1.0
+pretrain_val_subset_ratio: 1.0
+finetune_val_subset_ratio: 0.5
+finetune_test_subset_ratio: 1.0
+
+pretrain_batch_size: 128
+finetune_batch_size: 256
+eval_batch_size: 1024
+pretrain_epochs: 0
+finetune_epochs: 300
+
+finetune_method: train
+finetune_shot: 0
+finetune_lr: 0.0001
+finetune_weight_decay: 0.00001
+lr: 0.0001
+weight_decay: 0.00001
+lr_scheduler: cosine_warmup
+warmup_ratio: 0.1
+gradient_clip_val: 1.0
+early_stopping_patience: 20
+train_acc_patience_before_val: 5
+
+num_workers: 4
+parquet_num_workers: 2
+parquet_cache_row_groups: 2
+
+seed: 42
+device: auto
+precision: fp32
+devices: ""
+master_addr: 127.0.0.1
+master_port: 29500
+limit_train_batches: 0
+limit_val_batches: 0
+limit_test_batches: 0
+pretrained_path: ""
+pretrained_run: ""
+pretrained_checkpoint: best
+run_name: ""
+output_dir: log
+save_logs: true
+fixed_run_name: true
+finetune_dataset_subdirs: true

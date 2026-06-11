@@ -16,19 +16,24 @@ base_config: ../../base_configs/base_timefreq_server.yaml
 
 experiments:
 
-  - name: base_sample_none
-    overrides: {}
+  # - name: base_sample_none
+  #   overrides: {}
 
-  - name: base_sample_minmax
-    overrides: 
-      time_data_normalize: sample_minmax
+  # - name: base_sample_minmax
+  #   overrides: 
+  #     time_data_normalize: sample_minmax
+  #     freq_data_normalize: sample_minmax
+
+  # - name: base_sample_zscore
+  #   overrides:
+  #     time_data_normalize: sample_zscore
+  #     freq_fft_source_normalize: sample_zscore
+
+  # - name: base_sample_zscore_time
+  #   overrides:
+  #     time_data_normalize: sample_zscore
+
+  - name: base_sample_time_none_freq_minmax
+    overrides:
+      time_data_normalize: none
       freq_data_normalize: sample_minmax
-
-  - name: base_sample_zscore
-    overrides:
-      time_data_normalize: sample_zscore
-      freq_fft_source_normalize: sample_zscore
-
-  - name: base_sample_zscore_time
-    overrides:
-      time_data_normalize: sample_zscore

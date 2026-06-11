@@ -2,12 +2,15 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from model.time_frequency_common import HarmonicPoPEEncoder
+from model.time_frequency_common import LearnedGatedFusion
 from model.time_frequency_common import TimeFrequencyFeatureMixin
 from model.time_frequency_common import _augment_spectrum
 from model.time_frequency_common import _flatten_channel_samples
 from model.time_frequency_common import _make_frequency_encoder
 from model.time_frequency_common import _make_dual_classifier
 from model.time_frequency_common import _make_projector
+from model.time_frequency_common import _make_single_classifier
 from model.time_frequency_common import _make_transformer_encoder
 from model.time_frequency_common import _masked_scale_jitter
 from model.time_frequency_common import _masked_time_shift
@@ -26,6 +29,9 @@ class TimeFrequencyBackbone(nn.Module, TimeFrequencyFeatureMixin):
         self.embed_dim = int(args.embed_dim)
         self.projection_dim = int(args.contrastive_projection_dim)
         self.num_classes = int(args.num_classes)
+        self.fusion_mode = str(
+            getattr(args, "timefreq_fusion", "concat")
+        )
         self.freq_tokenizer_name = getattr(args, "freq_tokenizer", "global_fft")
         self.use_patch_fft = self.freq_tokenizer_name == "patch_fft"
         self.use_fft_patch_conv = self.freq_tokenizer_name == "fft_patch_conv"
@@ -81,11 +87,28 @@ class TimeFrequencyBackbone(nn.Module, TimeFrequencyFeatureMixin):
             self.freq_tail_encoder = None
             self.register_parameter("freq_tail_scale", None)
         self.freq_projector = _make_projector(self.embed_dim, self.projection_dim)
-        self.head = _make_dual_classifier(
-            self.embed_dim,
-            self.num_classes,
-            float(args.dropout),
-        )
+        if self.fusion_mode == "concat":
+            self.fusion = None
+            self.head = _make_dual_classifier(
+                self.embed_dim,
+                self.num_classes,
+                float(args.dropout),
+            )
+        elif self.fusion_mode == "learned_gate":
+            self.fusion = (
+                LearnedGatedFusion(self.embed_dim, float(args.dropout))
+                if self.num_classes > 0
+                else None
+            )
+            self.head = _make_single_classifier(
+                self.embed_dim,
+                self.num_classes,
+                float(args.dropout),
+            )
+        else:
+            raise ValueError(
+                "Unsupported timefreq_fusion: %s" % self.fusion_mode
+            )
 
     def _unpack(self, batch):
         if not isinstance(batch, dict):
@@ -180,9 +203,114 @@ class TimeFrequencyBackbone(nn.Module, TimeFrequencyFeatureMixin):
         )
         return time_feature, freq_feature
 
+    def frequency_features(self, batch):
+        """Encode only the frequency branch and average original channels."""
+        time_x, time_mask, freq_x, freq_mask, freq_tail_stats = self._unpack(batch)
+        if self.use_model_fft:
+            time_x, time_mask, batch_size, num_channels = _flatten_channel_samples(
+                time_x,
+                time_mask,
+            )
+            freq_feature = self.encode_patch_frequency_feature(
+                time_x,
+                time_mask=time_mask,
+            )
+        else:
+            freq_x, freq_mask, batch_size, num_channels = _flatten_channel_samples(
+                freq_x,
+                freq_mask,
+            )
+            freq_feature = self.encode_frequency_feature(
+                freq_x,
+                freq_mask=freq_mask,
+            )
+            freq_tail_stats = self._flatten_freq_tail_stats(
+                freq_tail_stats,
+                batch_size,
+                num_channels,
+                freq_feature.device,
+                freq_feature.dtype,
+            )
+            freq_feature = self._apply_freq_tail_feature(
+                freq_feature,
+                freq_tail_stats,
+            )
+        return _mean_channel_features(freq_feature, batch_size, num_channels)
+
+    def frequency_features_with_attentions(self, batch):
+        """Encode global-FFT features and return per-layer PoPE attentions."""
+        if self.use_model_fft:
+            raise ValueError(
+                "Frequency attention export requires freq_tokenizer=global_fft"
+            )
+        if not isinstance(self.freq_encoder, HarmonicPoPEEncoder):
+            raise ValueError(
+                "Frequency attention export requires "
+                "freq_position_encoding=harmonic_pope"
+            )
+
+        _, _, freq_x, freq_mask, freq_tail_stats = self._unpack(batch)
+        freq_x, freq_mask, batch_size, num_channels = _flatten_channel_samples(
+            freq_x,
+            freq_mask,
+        )
+        tokens, token_mask = self.freq_tokenizer(freq_x, freq_mask=freq_mask)
+        key_padding_mask = None if token_mask is None else ~token_mask
+        encoded, attentions = self.freq_encoder(
+            tokens,
+            src_key_padding_mask=key_padding_mask,
+            return_attentions=True,
+        )
+        if token_mask is None:
+            freq_feature = encoded.mean(dim=1)
+        else:
+            weights = token_mask.to(dtype=encoded.dtype).unsqueeze(-1)
+            freq_feature = (
+                (encoded * weights).sum(dim=1)
+                / weights.sum(dim=1).clamp_min(1.0)
+            )
+        freq_tail_stats = self._flatten_freq_tail_stats(
+            freq_tail_stats,
+            batch_size,
+            num_channels,
+            freq_feature.device,
+            freq_feature.dtype,
+        )
+        freq_feature = self._apply_freq_tail_feature(
+            freq_feature,
+            freq_tail_stats,
+        )
+        freq_feature = _mean_channel_features(
+            freq_feature,
+            batch_size,
+            num_channels,
+        )
+        return freq_feature, attentions, token_mask, batch_size, num_channels
+
     def forward(self, batch):
         time_feature, freq_feature = self.branch_features(batch)
-        return torch.cat([time_feature, freq_feature], dim=1)
+        if self.fusion_mode == "concat":
+            return torch.cat([time_feature, freq_feature], dim=1)
+        if self.fusion is None:
+            raise RuntimeError(
+                "learned_gate fusion requires a supervised model with "
+                "num_classes > 0"
+            )
+        return self.fusion(time_feature, freq_feature)
+
+    def fusion_weights(self, batch):
+        if self.fusion_mode != "learned_gate" or self.fusion is None:
+            raise ValueError(
+                "fusion_weights requires timefreq_fusion=learned_gate "
+                "and num_classes > 0"
+            )
+        time_feature, freq_feature = self.branch_features(batch)
+        _, weights = self.fusion(
+            time_feature,
+            freq_feature,
+            return_weights=True,
+        )
+        return weights
 
     def projector_features(self, batch):
         time_feature, freq_feature = self.branch_features(batch)

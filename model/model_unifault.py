@@ -26,6 +26,19 @@ def scaling_with_jitter(x, sigma=0.05):
     return x * factor
 
 
+def masked_time_shift(x, time_mask, shift_ratio=0.2):
+    shifted = x.clone()
+    valid_lengths = time_mask.to(dtype=torch.long).sum(dim=1)
+    for batch_id, valid_length in enumerate(valid_lengths.tolist()):
+        if valid_length <= 0:
+            continue
+        shifted[batch_id, :, :valid_length] = time_shift(
+            x[batch_id:batch_id + 1, :, :valid_length],
+            shift_ratio=shift_ratio,
+        )[0]
+    return shifted
+
+
 class PatchEmbed(nn.Module):
     """Split each channel into patches and project patches to embeddings."""
 
@@ -60,7 +73,7 @@ class PatchEmbed(nn.Module):
         batch_size, num_channels, num_patches, patch_size = patches.shape
         return patches.view(batch_size * num_channels, num_patches, patch_size)
 
-    def forward(self, x):
+    def forward(self, x, time_mask=None, channel_count=None):
         patches = self.patchify(x)
         return self.input_layer(patches)
 
@@ -114,8 +127,18 @@ class Transformer_bkbone(nn.Module):
         nn.init.trunc_normal_(self.pos_embed, std=0.02)
 
     def forward(self, x):
+        time_mask = None
+        channel_count = None
+        if isinstance(x, dict):
+            time_mask = x.get("time_mask")
+            channel_count = x.get("channel_count")
+            x = x["time_x"]
         batch_size = x.shape[0]
-        x_patch = self.patch_embed(x)
+        x_patch = self.patch_embed(
+            x,
+            time_mask=time_mask,
+            channel_count=channel_count,
+        )
         x_patch = x_patch + self.pos_embed
         x_patch = self.pos_drop(x_patch)
 
@@ -137,8 +160,20 @@ class Transformer_bkbone(nn.Module):
         return self.predict(self.forward(x))
 
     def cl_pretrain(self, x):
-        x_aug1 = time_shift(x)
-        x_aug2 = scaling_with_jitter(x, sigma=0.2)
+        if isinstance(x, dict):
+            x_aug1 = dict(x)
+            x_aug2 = dict(x)
+            x_aug1["time_x"] = masked_time_shift(
+                x["time_x"],
+                x["time_mask"],
+            )
+            x_aug2["time_x"] = scaling_with_jitter(
+                x["time_x"],
+                sigma=0.2,
+            )
+        else:
+            x_aug1 = time_shift(x)
+            x_aug2 = scaling_with_jitter(x, sigma=0.2)
 
         features1 = self.forward(x_aug1)
         features2 = self.forward(x_aug2)

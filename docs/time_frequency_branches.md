@@ -720,6 +720,35 @@ concat feature [B, 2D]
 -> Linear(D -> num_classes)
 ```
 
+通过 `--timefreq_fusion learned_gate` 可以改为显式的样本级 learned
+fusion：
+
+```text
+time_feature [B, D] -> identity-initialized time adapter
+freq_feature [B, D] -> identity-initialized frequency adapter
+
+concat(raw time_feature, raw freq_feature)
+-> LayerNorm(2D)
+-> Linear(2D -> D)
+-> GELU
+-> Dropout
+-> Linear(D -> 2)
+-> softmax
+-> [w_time, w_freq]
+
+fused = w_time * adapted_time + w_freq * adapted_freq
+-> single-branch classifier
+-> logits [B, num_classes]
+```
+
+门控最后一层初始化为 0，因此微调开始时每个样本都是
+`w_time=w_freq=0.5`。fusion 模块和分类头使用 `finetune_lr`；两路
+tokenizer/Transformer 使用
+`finetune_lr * finetune_backbone_lr_scale`。该门控必须通过目标标签学习，
+所以 `learned_gate` 只支持 `finetune_method=train`，KNN 应继续使用
+`timefreq_fusion=concat` 并通过 `knn_feature_space` 选择 backbone 或
+projector feature。
+
 如果 `num_classes <= 0`，分类头为空，`predict()` 会直接返回 feature。这通常用于预训练或特征提取路径。
 
 ## 8. 参数影响总结
@@ -736,6 +765,10 @@ concat feature [B, 2D]
 --time_patch_attention {lipm_mhsa,mha}
   控制时域 patch 内点聚合。lipm_mhsa 使用 emb_token 自注意力和
   IrregularRoPE；mha 使用手写 learnable-query multi-head attention。
+
+--timefreq_fusion {concat,learned_gate}
+  只影响 timefreq 下游监督微调。concat 保持原有 [time,freq] 拼接；
+  learned_gate 学习样本级两分支权重。
 
 --freq_max_bins
   控制保留的非 DC FFT bin 数 F。

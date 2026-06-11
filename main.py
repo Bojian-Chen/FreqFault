@@ -49,11 +49,18 @@ def build_parser():
             "timefreq",
             "stft_vit",
             "TF-ProFM",
+            "WDCNN",
+            "QCNN",
+            "LSTM",
+            "C-Transformer",
+            "HSE",
+            "short_window_adapted_fisher",
         ],
         default="timefreq",
         help=(
             "Backbone architecture: unifault, time_only, freq_only, "
-            "timefreq, stft_vit, or TF-ProFM."
+            "timefreq, stft_vit, TF-ProFM, WDCNN, QCNN, LSTM, or "
+            "C-Transformer, HSE, or short_window_adapted_fisher."
         ),
     )
     parser.add_argument(

@@ -52,7 +52,8 @@ def add_pretraining_arguments(parser):
         choices=["mae", "contrastive", "contrastcluster", "time_fft_recon"],
         default="contrastive",
         help=(
-            "Pretraining objective. MAE supports unifault/time_only/freq_only/stft_vit; "
+            "Pretraining objective. MAE supports unifault/time_only/freq_only/"
+            "stft_vit/short_window_adapted_fisher; "
             "timefreq supports contrastive only; TF-ProFM supports contrastcluster; "
             "time_fft_recon supports time_only."
         ),

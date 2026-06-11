@@ -17,16 +17,18 @@ base_config: ../../base_configs/base_timefreq_server.yaml
 
 # Optional quick debug settings. Uncomment when checking the sweep mechanics.
 base:
-    time_data_normalize: sample_minmax
-    freq_data_normalize: sample_minmax
+  time_data_normalize: none
+  freq_data_normalize: sample_minmax
+  time_self_contrast_weight: 0.0
+  freq_max_bins: 800
 
 experiments:
   # - name: ab_base
   #   overrides: {}
 
-  # - name: ab_no_freq_tail
-  #   overrides:
-  #     freq_tail_stats: false
+  - name: ab_no_freq_tail
+    overrides:
+      freq_tail_stats: false
 
   - name: ab_no_harmonic_pope
     overrides:
@@ -36,18 +38,18 @@ experiments:
     overrides:
       freq_position_encoding: none
 
-  - name: ab_no_time_self_contrast
-    overrides:
-      time_self_contrast_weight: 0.0
+  # - name: ab_no_time_self_contrast
+  #   overrides:
+  #     time_self_contrast_weight: 0.0
 
   - name: ab_no_freq_self_contrast
     overrides:
       freq_self_contrast_weight: 0.0
 
-  - name: ab_no_branch_self_contrast
-    overrides:
-      time_self_contrast_weight: 0.0
-      freq_self_contrast_weight: 0.0
+  # - name: ab_no_branch_self_contrast
+  #   overrides:
+  #     time_self_contrast_weight: 0.0
+  #     freq_self_contrast_weight: 0.0
 
   # - name: ab_lipm_time_patch
   #   overrides:

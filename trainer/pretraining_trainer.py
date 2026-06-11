@@ -115,6 +115,8 @@ def _batch_to_x(batch, device, args):
                     moved[key] = value.float().to(device)
                 else:
                     moved[key] = value.to(device)
+            if getattr(args, "model_arch", "") == "HSE":
+                return moved
             if getattr(args, "model_arch", "") in ["unifault", "TF-ProFM"]:
                 return moved["time_x"]
             return moved

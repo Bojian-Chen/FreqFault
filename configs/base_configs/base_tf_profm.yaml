@@ -31,6 +31,8 @@ finetune_data_ids:
   - HUST_Gearbox
   - WT
   - MCC5-THU-Motor
+  - SDUST_Gear
+  - SDUST_Bearing
 
 data_normalize: none
 time_data_normalize: sample_zscore

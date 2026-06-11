@@ -8,6 +8,15 @@
 - `timefreq`：同时使用当前时域和频域分支，默认路径。
 - `stft_vit`：将时序样本转换为固定物理时间 STFT 图，按固定 Hz 频带分带后独立送入 ViT。
 - `TF-ProFM`：复现 BearingGearboxFM 论文主方法，使用随机局部频域 patch Transformer 和 ContrastCluster 预训练。
+- `WDCNN` / `QCNN`：复现 `BearingGearboxFM-dev` 中的监督分类基线。
+- `LSTM`：复现 `BearingGearboxFM-dev` 中的随机 patch LSTM 监督基线。
+- `C-Transformer`：使用多层一维 CNN 生成时序 token，再由 Transformer
+  编码的监督分类基线。
+- `HSE`：沿时间和通道随机采样 patch，将信号与物理时间共同映射为 token，
+  后接 UniFault Transformer。
+- `short_window_adapted_fisher`：面向 0.1 秒窗口的 FISHER-style
+  spectrogram Transformer；默认使用单通道 masked-MSE 预训练和冻结
+  backbone 的 KNN 评估。它不是官方 FISHER 模型。
 
 `model_arch` 会自动选择内部数据流，不需要手动设置输入域：
 
@@ -20,6 +29,11 @@ timefreq + global_fft                  -> time_x, time_mask, freq_x, freq_mask, 
 timefreq + patch_fft / fft_patch_conv  -> time_x, time_mask, y
 stft_vit                               -> stft_x, stft_bin_mask, stft_band_mask, stft_freqs, y
 TF-ProFM                               -> short samples resampled, long samples truncated to tf_profm_input_len=2048
+WDCNN / QCNN                           -> short samples resampled, long samples truncated to cnn_baseline_input_len=2048
+LSTM                                   -> short samples resampled, long samples truncated to lstm_input_len=2048
+C-Transformer                          -> short samples resampled, long samples truncated to c_transformer_input_len=2048
+HSE                                    -> original length + time mask; random HSE patches replace UniFault PatchEmbed
+short_window_adapted_fisher            -> original length + time mask; model-side physical-time STFT
 ```
 
 通道处理遵循 UniFault 的预训练/微调思路：
@@ -32,6 +46,14 @@ TF-ProFM                               -> short samples resampled, long samples 
 - 微调遇到多通道样本时，`time_only/freq_only/timefreq/stft_vit` 会把
   `[B, C, ...]` 展开成 `[B*C, 1, ...]`，每个通道独立进入同一个单通道
   encoder，然后把同一样本的 `C` 个通道特征做 mean 融合。
+- `WDCNN/QCNN` 同样按通道独立提取特征，再对通道特征做 mean 融合。
+- `LSTM` 对每个通道随机抽取局部 patch，独立编码后做 mean 融合。
+- `C-Transformer` 对每个通道分别生成 CNN token 并编码，再做 mean 融合。
+- `HSE` 的 tokenizer 在原始多通道样本上随机采样
+  `[128 时间点, 3 通道]` patch；输入不重采样，并拼接物理时间值。
+- `short_window_adapted_fisher` 预训练时把多通道样本展开为单通道样本，
+  独立重建 masked spectrogram patch；下游时共享 encoder 分别处理各通道，
+  再对有效通道 feature 做 mean 融合。
 - 这样单通道预训练 checkpoint 的输入投影层可以迁移到多通道微调。
 
 ## 基本用法
@@ -42,6 +64,16 @@ TF-ProFM                               -> short samples resampled, long samples 
 python main.py --config configs/experiments/single_runs/timefreq_default.yaml
 python main.py --config configs/experiments/single_runs/unifault_default.yaml
 python main.py --config configs/experiments/single_runs/tf_profm_default.yaml
+python main.py --config configs/experiments/single_runs/wdcnn_default.yaml
+python main.py --config configs/experiments/single_runs/qcnn_default.yaml
+python main.py --config configs/experiments/single_runs/lstm_default.yaml
+python main.py --config configs/experiments/single_runs/c_transformer_default.yaml
+python main.py --config configs/experiments/single_runs/hse_default.yaml
+python main.py --config configs/experiments/single_runs/fisher_default.yaml
+python main.py --sweep_config configs/experiments/sweeps/wdcnn_qcnn_lstm_finetune_sweep.yaml
+python main.py --sweep_config configs/experiments/sweeps/hse_pretrain_finetune_sweep.yaml
+python main.py --sweep_config configs/experiments/sweeps/fisher_pretrain_finetune_sweep.yaml
+python main.py --sweep_config configs/experiments/sweeps/timefreq_learned_fusion_1p.yaml
 ```
 
 配置文件支持 `base_config` 继承。单次实验配置通常只需要写：
@@ -179,6 +211,27 @@ KNN 默认使用完整 val split、余弦相似度和 5 个近邻，预测 test 
 `--knn_feature_space projector` 可在支持的模型上使用预训练 projector 后的
 特征；当前主要用于 TimeFreq。
 
+FISHER 默认配置使用 `stage: all`：先以单通道 masked spectrogram-patch MSE
+完成预训练，然后自动加载同一次运行生成的 `best_pretrain.pt`，冻结 encoder，
+使用 `train_1p` 作为 reference set 做 5-NN。虽然结果仍写在 `finetune/`
+目录，但 KNN 阶段不会更新任何模型参数。
+
+TimeFreq 监督微调支持两种分支融合：
+
+```yaml
+# 原有固定拼接，分类头学习联合映射
+timefreq_fusion: concat
+
+# 样本级 learned fusion
+timefreq_fusion: learned_gate
+```
+
+`learned_gate` 对时域和频域 feature 分别使用可学习适配层，再由门控 MLP
+生成两个 softmax 权重并加权求和。适配层初始化为恒等映射，门控初始化为
+两路各 0.5。它依赖目标标签训练，因此只支持 `finetune_method: train`，
+不用于 KNN。与 `timefreq_knn_1p.yaml` 对应的直接对比配置是
+`timefreq_learned_fusion_1p.yaml`。
+
 使用 10-shot 训练集作为 reference set：
 
 ```bash
@@ -214,6 +267,11 @@ cli_args/unifault.py      UniFault 专属参数
 cli_args/time_frequency.py time_only/freq_only/timefreq 分支参数
 cli_args/stft_vit.py      STFT-ViT 专属参数
 cli_args/tf_profm.py      TF-ProFM 专属参数
+cli_args/cnn_baselines.py WDCNN/QCNN 专属参数
+cli_args/lstm_baseline.py LSTM 专属参数
+cli_args/c_transformer.py C-Transformer 专属参数
+cli_args/hse.py           HSE 专属参数
+cli_args/fisher.py        short-window adapted-FISHER 专属参数
 cli_args/pretraining.py   预训练目标相关参数
 cli_args/optimization.py  batch size、epoch、optimizer、scheduler
 cli_args/runtime.py       checkpoint、输出、设备、DDP、precision、debug limit
@@ -251,6 +309,9 @@ time_only/timefreq:
   --time_patch_seconds
   --time_transformer_layers
 
+timefreq fine-tuning:
+  --timefreq_fusion {concat,learned_gate}
+
 freq_only/timefreq:
   --time_frequency_embed_dim
   --time_frequency_heads
@@ -280,6 +341,42 @@ TF-ProFM only:
   --tf_profm_layers
   --tf_profm_heads
   --tf_profm_feature_dim
+
+WDCNN/QCNN only:
+  --cnn_baseline_input_len
+  --cnn_baseline_embedding_dim
+
+LSTM only:
+  --lstm_input_len
+  --lstm_patch_len
+  --lstm_num_patches
+  --lstm_d_model
+  --lstm_layers
+
+C-Transformer only:
+  --c_transformer_input_len
+  --c_transformer_cnn_channels
+  --c_transformer_kernel_sizes
+  --c_transformer_strides
+  --c_transformer_d_model
+  --c_transformer_heads
+  --c_transformer_layers
+
+HSE only:
+  --hse_patch_size_l
+  --hse_patch_size_c
+  --hse_num_patches
+
+short-window adapted-FISHER only:
+  --fisher_stft_window_seconds
+  --fisher_stft_hop_seconds
+  --fisher_freq_max_bins
+  --fisher_target_time_frames
+  --fisher_patch_freq_size
+  --fisher_patch_time_size
+  --fisher_embed_dim
+  --fisher_depth
+  --fisher_heads
 
 contrastive only:
   --contrastive_projection_dim
@@ -319,7 +416,7 @@ train data augmentation:
 ```
 
 ```text
---model_arch {unifault,time_only,freq_only,timefreq,stft_vit,TF-ProFM}
+--model_arch {unifault,time_only,freq_only,timefreq,stft_vit,TF-ProFM,WDCNN,QCNN,LSTM,C-Transformer,HSE,short_window_adapted_fisher}
 --model_size {tiny,small,base}
 --window_seconds 0.1
 --unifault_resample_len 1024
@@ -406,13 +503,16 @@ python main.py ... --parquet_num_workers 4 --parquet_cache_row_groups 4
 
 ```text
 contrastive:
-  unifault, time_only, freq_only, timefreq, stft_vit
+  unifault, time_only, freq_only, timefreq, stft_vit, HSE
 
 mae:
   unifault, time_only, freq_only, stft_vit
 
 contrastcluster:
   TF-ProFM
+
+masked spectrogram-patch MSE (`pretrain_method: mae`):
+  short_window_adapted_fisher
 ```
 
 `timefreq` 的预训练目标是同一样本时域/频域特征跨模态对齐，因此不支持
@@ -440,7 +540,7 @@ devices: "0,1,2,3"
 日志默认写到 `log`，并按模型架构分组：
 
 ```text
-log/timefreq/<run_name>-<hash>/
+log/timefreq/<run_name>/
   args.yaml
   run_info.txt
   pretrain/
@@ -448,9 +548,10 @@ log/timefreq/<run_name>-<hash>/
 ```
 
 `--run_name` 或 sweep 中的 `name` 只作为短目录前缀；完整参数、数据集列表和
-checkpoint 信息保存在 `args.yaml` 与 `run_info.txt`。
+checkpoint 信息保存在 `args.yaml` 与 `run_info.txt`。共享配置默认使用
+`fixed_run_name: true`；关闭时目录名才会追加短 hash。
 
-## 预训练正样本
+## 预训练输入与目标
 
 ```text
 time_only:
@@ -465,6 +566,12 @@ timefreq:
 
 stft_vit:
   stft augment view1 <-> stft augment view2
+
+HSE:
+  original random HSE patches <-> one scale+jitter augmented view
+
+short_window_adapted_fisher:
+  single-channel log-STFT patches -> random mask -> MSE reconstruction
 ```
 
 ## 数据约定
@@ -503,3 +610,6 @@ python main.py \
 - `docs/code_summary.md`：代码结构总览。
 - `docs/time_frequency_branches.md`：`time_only/freq_only/timefreq` 的实现细节。
 - `docs/timefreq_strategy_notes.md`：`timefreq` 方法策略、消融设计和论文写作思路。
+- `docs/short_window_adapted_fisher.md`：adapted-FISHER 的 STFT token、
+  masked-MSE 预训练、通道处理和 KNN 评估。
+- `notebooks/visualize_timefreq.md`：特征聚类和频率归因可视化示例。

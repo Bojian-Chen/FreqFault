@@ -48,6 +48,16 @@ def add_time_frequency_arguments(parser):
         help="time_only/timefreq: number of Transformer layers in the time branch.",
     )
     group.add_argument(
+        "--timefreq_fusion",
+        choices=["concat", "learned_gate"],
+        default="concat",
+        help=(
+            "timefreq fine-tuning fusion. concat preserves the existing "
+            "concatenation classifier; learned_gate learns sample-wise "
+            "softmax weights for adapted time/frequency features."
+        ),
+    )
+    group.add_argument(
         "--freq_tokenizer",
         choices=["global_fft", "patch_fft", "fft_patch_conv"],
         default="global_fft",

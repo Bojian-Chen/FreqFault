@@ -1067,18 +1067,28 @@ def dataset_entries(dataset):
     }]
 
 
-def pad_time_collate(batch, flatten_channels=False):
+def pad_time_collate(
+    batch,
+    flatten_channels=False,
+    repeat_channels_to_max=False,
+):
     xs = [item[0] for item in batch]
     ys = [item[1] for item in batch]
     max_len = max(int(x.shape[-1]) for x in xs)
+    max_channels = max(int(x.shape[0]) for x in xs)
     padded_xs = []
     time_masks = []
     output_ys = []
     raw_lengths = []
+    channel_counts = []
 
     for item, x, y in zip(batch, xs, ys):
         valid_len = int(x.shape[-1])
         raw_len = _raw_len_for_item(item, valid_len)
+        original_channel_count = int(x.shape[0])
+        if repeat_channels_to_max and int(x.shape[0]) < max_channels:
+            repeats = (max_channels + int(x.shape[0]) - 1) // int(x.shape[0])
+            x = x.repeat(repeats, 1)[:max_channels]
         if flatten_channels:
             for channel_id in range(int(x.shape[0])):
                 channel_x = x[channel_id:channel_id + 1]
@@ -1091,6 +1101,7 @@ def pad_time_collate(batch, flatten_channels=False):
                 time_masks.append(mask)
                 output_ys.append(y)
                 raw_lengths.append(torch.tensor(raw_len, dtype=torch.long))
+                channel_counts.append(torch.tensor(1, dtype=torch.long))
             continue
 
         if valid_len < max_len:
@@ -1102,6 +1113,9 @@ def pad_time_collate(batch, flatten_channels=False):
         time_masks.append(mask)
         output_ys.append(y)
         raw_lengths.append(torch.tensor(raw_len, dtype=torch.long))
+        channel_counts.append(
+            torch.tensor(original_channel_count, dtype=torch.long)
+        )
 
     y0 = output_ys[0]
     if torch.is_tensor(y0):
@@ -1113,6 +1127,7 @@ def pad_time_collate(batch, flatten_channels=False):
         "time_x": torch.stack(padded_xs, dim=0),
         "time_mask": torch.stack(time_masks, dim=0),
         "raw_len": torch.stack(raw_lengths, dim=0),
+        "channel_count": torch.stack(channel_counts, dim=0),
         "y": y,
     }
 

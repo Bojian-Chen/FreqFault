@@ -7,7 +7,7 @@ base_config: ../../base_configs/base_timefreq_server.yaml
 
 base:
   stage: pretrain
-  time_data_normalize: sample_minmax
+  time_data_normalize: none
   freq_data_normalize: sample_minmax
   pretrain_method: contrastive
   augment_methods: []
