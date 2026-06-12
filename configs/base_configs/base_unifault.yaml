@@ -29,7 +29,6 @@ finetune_data_ids:
   - PU
   - SEU_Bearing
   - SEU_Gear
-  - HUST_Gearbox
   - WT
   - MCC5-THU-Motor
   - SDUST_Gear

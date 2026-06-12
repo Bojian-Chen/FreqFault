@@ -16,15 +16,15 @@ base:
   freq_data_normalize: sample_minmax
   time_self_contrast_weight: 0.0
   stage: finetune
-  model_arch: time_only
+  model_arch: timefreq
   eval_batch_size: 64
 experiments:
 
   # Number of non-DC FFT bins kept as transformer tokens.
-  - name: sens_freq_bins_400
-    overrides:
-      freq_max_bins: 400
-      pretrained_path: log/timefreq/sens_freq_bins_400/pretrain/best_pretrain.pt
+  # - name: sens_freq_bins_400
+  #   overrides:
+  #     freq_max_bins: 400
+  #     pretrained_path: log/timefreq/sens_freq_bins_400/pretrain/best_pretrain.pt
 
   # - name: sens_freq_bins_500
   #   overrides:
@@ -40,19 +40,22 @@ experiments:
   #     freq_max_bins: 650
   #     pretrained_path: log/timefreq/sens_freq_bins_650/pretrain/best_pretrain.pt
 
-  - name: sens_freq_bins_700
+  - name: sens_freq_bins_700_fusion
     overrides:
       freq_max_bins: 700
+      timefreq_fusion: learned_gate
       pretrained_path: log/timefreq/sens_freq_bins_700/pretrain/best_pretrain.pt
 
-  - name: sens_freq_bins_800
+  - name: sens_freq_bins_800_fusion
     overrides:
       freq_max_bins: 800
+      timefreq_fusion: learned_gate
       pretrained_path: log/timefreq/sens_freq_bins_800/pretrain/best_pretrain.pt
 
-  - name: sens_freq_bins_900
+  - name: sens_freq_bins_900_fusion
     overrides:
       freq_max_bins: 900
+      timefreq_fusion: learned_gate
       pretrained_path: log/timefreq/sens_freq_bins_900/pretrain/best_pretrain.pt
 
   # - name: sens_freq_bins_1000

@@ -280,12 +280,13 @@ class FrequencyBinTokenizer(nn.Module):
             raise ValueError("window_seconds must be > 0")
         if self.position_encoding not in [
             "additive_log_sincos",
+            "sequence_sincos",
             "none",
             "harmonic_pope",
         ]:
             raise ValueError(
-                "freq_position_encoding must be additive_log_sincos, none, "
-                "or harmonic_pope"
+                "freq_position_encoding must be additive_log_sincos, "
+                "sequence_sincos, none, or harmonic_pope"
             )
         self.bin_proj = nn.Linear(self.num_channels, self.embed_dim, bias=False)
         self.pos_drop = nn.Dropout(p=float(args.dropout))
@@ -319,6 +320,17 @@ class FrequencyBinTokenizer(nn.Module):
             values = (log_freqs - log_freqs[0]) / denom
             values = values * max(1, freq_len - 1)
             tokens = tokens + _sincos_from_values(values, self.embed_dim).unsqueeze(0)
+        elif self.position_encoding == "sequence_sincos":
+            positions = torch.arange(
+                1,
+                freq_len + 1,
+                device=x.device,
+                dtype=tokens.dtype,
+            )
+            tokens = tokens + _sincos_from_values(
+                positions,
+                self.embed_dim,
+            ).unsqueeze(0)
         tokens = self.pos_drop(tokens)
         tokens = tokens.masked_fill(~freq_mask.unsqueeze(-1), 0.0)
         return tokens, freq_mask
@@ -516,6 +528,15 @@ class FFTPatchConvTokenizer(nn.Module):
         self.window_seconds = float(args.window_seconds)
         self.freq_max_bins = int(getattr(args, "freq_max_bins", 0))
         self.patch_size = int(getattr(args, "freq_patch_size", 16))
+        self.position_encoding = str(
+            getattr(args, "freq_position_encoding", "none")
+        )
+        self.include_log_position = bool(
+            getattr(args, "freq_patch_include_log_position", True)
+        )
+        self.patch_projection = str(
+            getattr(args, "freq_patch_projection", "conv")
+        )
 
         if self.num_channels != 1:
             raise ValueError("FFTPatchConvTokenizer expects single-channel inputs")
@@ -525,13 +546,29 @@ class FFTPatchConvTokenizer(nn.Module):
             raise ValueError("freq_max_bins must be >= 0")
         if self.patch_size <= 0:
             raise ValueError("freq_patch_size must be > 0")
+        if self.position_encoding not in [
+            "additive_log_sincos",
+            "sequence_sincos",
+            "none",
+            "harmonic_pope",
+        ]:
+            raise ValueError("Unsupported freq_position_encoding")
+        if self.patch_projection not in ["conv", "linear"]:
+            raise ValueError("freq_patch_projection must be conv or linear")
 
-        self.patch_proj = nn.Conv1d(
-            in_channels=2,
-            out_channels=self.embed_dim,
-            kernel_size=self.patch_size,
-            stride=self.patch_size,
-        )
+        self.patch_input_channels = 2 if self.include_log_position else 1
+        if self.patch_projection == "conv":
+            self.patch_proj = nn.Conv1d(
+                in_channels=self.patch_input_channels,
+                out_channels=self.embed_dim,
+                kernel_size=self.patch_size,
+                stride=self.patch_size,
+            )
+        else:
+            self.patch_proj = nn.Linear(
+                self.patch_input_channels * self.patch_size,
+                self.embed_dim,
+            )
         self.pos_drop = nn.Dropout(p=float(args.dropout))
 
     def _prepare_time_mask(self, time_x, time_mask):
@@ -634,8 +671,36 @@ class FFTPatchConvTokenizer(nn.Module):
             log_freq_pos,
             bin_mask,
         )
-        conv_input = torch.stack([magnitudes, log_freq_pos], dim=1)
-        tokens = self.patch_proj(conv_input).transpose(1, 2).contiguous()
+        if self.include_log_position:
+            patch_input = torch.stack([magnitudes, log_freq_pos], dim=1)
+        else:
+            patch_input = magnitudes.unsqueeze(1)
+        if self.patch_projection == "conv":
+            tokens = self.patch_proj(patch_input).transpose(1, 2).contiguous()
+        else:
+            patches = patch_input.unfold(
+                -1,
+                self.patch_size,
+                self.patch_size,
+            )
+            patches = patches.permute(0, 2, 1, 3).contiguous()
+            patches = patches.view(
+                patches.shape[0],
+                patches.shape[1],
+                self.patch_input_channels * self.patch_size,
+            )
+            tokens = self.patch_proj(patches)
+        if self.position_encoding == "sequence_sincos":
+            positions = torch.arange(
+                1,
+                tokens.shape[1] + 1,
+                device=tokens.device,
+                dtype=tokens.dtype,
+            )
+            tokens = tokens + _sincos_from_values(
+                positions,
+                self.embed_dim,
+            ).unsqueeze(0)
         tokens = self.pos_drop(tokens)
         tokens = tokens.masked_fill(~patch_mask.unsqueeze(-1), 0.0)
         return tokens, patch_mask

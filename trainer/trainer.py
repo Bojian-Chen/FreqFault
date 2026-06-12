@@ -1402,8 +1402,18 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
                 )
             if getattr(args, "freq_tokenizer", "global_fft") == "fft_patch_conv":
                 print(
-                    "  FFT patch conv: freq_patch_size=%d"
-                    % int(getattr(args, "freq_patch_size", 16))
+                    "  FFT patch tokenizer: freq_patch_size=%d projection=%s include_log_position=%s"
+                    % (
+                        int(getattr(args, "freq_patch_size", 16)),
+                        str(getattr(args, "freq_patch_projection", "conv")),
+                        bool(
+                            getattr(
+                                args,
+                                "freq_patch_include_log_position",
+                                True,
+                            )
+                        ),
+                    )
                 )
         if args.model_arch == "stft_vit":
             print(

@@ -95,13 +95,20 @@ def add_time_frequency_arguments(parser):
     )
     group.add_argument(
         "--freq_position_encoding",
-        choices=["additive_log_sincos", "none", "harmonic_pope"],
+        choices=[
+            "additive_log_sincos",
+            "sequence_sincos",
+            "none",
+            "harmonic_pope",
+        ],
         default="harmonic_pope",
         help=(
-            "global_fft only: frequency position handling. additive_log_sincos "
-            "adds the existing log-frequency sin/cos embedding to each bin "
-            "token; harmonic_pope moves frequency information into Transformer "
-            "attention through RoPE and harmonic-aware pairwise bias."
+            "Frequency position handling. additive_log_sincos adds physical "
+            "log-frequency sin/cos embeddings to global FFT bin tokens; "
+            "sequence_sincos adds ordinary 1-based token-index sin/cos "
+            "embeddings to global FFT bins or fft_patch_conv patches; "
+            "harmonic_pope moves physical-frequency information into global "
+            "FFT attention through RoPE and harmonic-aware pairwise bias."
         ),
     )
     group.add_argument(
@@ -132,6 +139,25 @@ def add_time_frequency_arguments(parser):
         help=(
             "fft_patch_conv only: fixed number of non-DC FFT bins per frequency "
             "patch. Conv1d uses kernel_size=stride=freq_patch_size."
+        ),
+    )
+    group.add_argument(
+        "--freq_patch_include_log_position",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            "fft_patch_conv only: concatenate normalized log-frequency "
+            "coordinates with FFT magnitudes before Conv1d patch embedding. "
+            "Disable for a pure magnitude-patch plus sequence-position ablation."
+        ),
+    )
+    group.add_argument(
+        "--freq_patch_projection",
+        choices=["conv", "linear"],
+        default="conv",
+        help=(
+            "fft_patch_conv only: project fixed-bin patches with Conv1d or "
+            "with Linear after explicit non-overlapping unfolding."
         ),
     )
     group.add_argument(

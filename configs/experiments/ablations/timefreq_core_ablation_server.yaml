@@ -21,7 +21,8 @@ base:
   freq_data_normalize: sample_minmax
   time_self_contrast_weight: 0.0
   freq_max_bins: 800
-
+  eval_batch_size: 64
+  early_stopping_patience: 5
 experiments:
   # - name: ab_base
   #   overrides: {}
@@ -37,6 +38,25 @@ experiments:
   - name: ab_no_freq_position
     overrides:
       freq_position_encoding: none
+
+  # Keep one FFT bin per token, but use ordinary token indices 1..800
+  # instead of physical log-frequency coordinates or harmonic PoPE.
+  - name: ab_sequence_freq_position
+    overrides:
+      freq_tokenizer: global_fft
+      freq_position_encoding: sequence_sincos
+
+  # Group the 800 non-DC bins into fixed 64-bin magnitude patches, then add
+  # ordinary patch indices 1..13. Disable the tokenizer's log-frequency input
+  # channel so this ablation contains no physical-frequency position feature.
+  - name: ab_fft_patch_sequence_position
+    overrides:
+      freq_tokenizer: fft_patch_conv
+      freq_patch_size: 64
+      freq_patch_projection: linear
+      freq_patch_include_log_position: false
+      freq_position_encoding: sequence_sincos
+      freq_tail_stats: false
 
   # - name: ab_no_time_self_contrast
   #   overrides:
