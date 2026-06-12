@@ -2,11 +2,13 @@ import copy
 
 from model.c_transformer import CTransformerBackbone
 from model.cnn_baselines import QCNNBackbone
+from model.cnn_baselines import SimpleCNNBackbone
 from model.cnn_baselines import WDCNNBackbone
 from model.hse import HSEBackbone
 from model.lstm_baseline import LSTMBaselineBackbone
 from model.short_window_adapted_fisher import MaskedShortWindowAdaptedFISHER
 from model.short_window_adapted_fisher import ShortWindowAdaptedFISHER
+from model.simple_transformer import SimpleTransformerBackbone
 from model.mae import MaskedAutoencoderTimeSeries
 from model.mae import MaskedAutoencoderFrequencyOnly
 from model.mae import MaskedAutoencoderSTFTViT
@@ -70,6 +72,11 @@ def build_model(args, num_classes=None, for_pretraining=False):
             raise ValueError("QCNN is a supervised fine-tuning baseline")
         return QCNNBackbone(model_args)
 
+    if getattr(model_args, "model_arch", "unifault") == "SimpleCNN":
+        if for_pretraining:
+            raise ValueError("SimpleCNN is a supervised fine-tuning baseline")
+        return SimpleCNNBackbone(model_args)
+
     if getattr(model_args, "model_arch", "unifault") == "LSTM":
         if for_pretraining:
             raise ValueError("LSTM is a supervised fine-tuning baseline")
@@ -81,6 +88,13 @@ def build_model(args, num_classes=None, for_pretraining=False):
                 "C-Transformer is a supervised fine-tuning baseline"
             )
         return CTransformerBackbone(model_args)
+
+    if getattr(model_args, "model_arch", "unifault") == "SimpleTransformer":
+        if for_pretraining:
+            raise ValueError(
+                "SimpleTransformer is a supervised fine-tuning baseline"
+            )
+        return SimpleTransformerBackbone(model_args)
 
     if getattr(model_args, "model_arch", "unifault") == "HSE":
         return HSEBackbone(model_args)

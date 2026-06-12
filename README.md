@@ -9,6 +9,9 @@
 - `stft_vit`：将时序样本转换为固定物理时间 STFT 图，按固定 Hz 频带分带后独立送入 ViT。
 - `TF-ProFM`：复现 BearingGearboxFM 论文主方法，使用随机局部频域 patch Transformer 和 ContrastCluster 预训练。
 - `WDCNN` / `QCNN`：复现 `BearingGearboxFM-dev` 中的监督分类基线。
+- `SimpleCNN`：用于输入处理消融的三层普通 Conv1d 监督基线。
+- `SimpleTransformer`：线性 patch embedding、动态正弦位置编码、无 CLS
+  mean pooling 的轻量监督 Transformer。
 - `LSTM`：复现 `BearingGearboxFM-dev` 中的随机 patch LSTM 监督基线。
 - `C-Transformer`：使用多层一维 CNN 生成时序 token，再由 Transformer
   编码的监督分类基线。
@@ -29,9 +32,10 @@ timefreq + global_fft                  -> time_x, time_mask, freq_x, freq_mask, 
 timefreq + patch_fft / fft_patch_conv  -> time_x, time_mask, y
 stft_vit                               -> stft_x, stft_bin_mask, stft_band_mask, stft_freqs, y
 TF-ProFM                               -> short samples resampled, long samples truncated to tf_profm_input_len=2048
-WDCNN / QCNN                           -> short samples resampled, long samples truncated to cnn_baseline_input_len=2048
+WDCNN / QCNN / SimpleCNN               -> configurable CNN input length/representation
 LSTM                                   -> short samples resampled, long samples truncated to lstm_input_len=2048
 C-Transformer                          -> short samples resampled, long samples truncated to c_transformer_input_len=2048
+SimpleTransformer                     -> configurable time/global FFT/patch FFT input
 HSE                                    -> original length + time mask; random HSE patches replace UniFault PatchEmbed
 short_window_adapted_fisher            -> original length + time mask; model-side physical-time STFT
 ```
@@ -46,7 +50,7 @@ short_window_adapted_fisher            -> original length + time mask; model-sid
 - 微调遇到多通道样本时，`time_only/freq_only/timefreq/stft_vit` 会把
   `[B, C, ...]` 展开成 `[B*C, 1, ...]`，每个通道独立进入同一个单通道
   encoder，然后把同一样本的 `C` 个通道特征做 mean 融合。
-- `WDCNN/QCNN` 同样按通道独立提取特征，再对通道特征做 mean 融合。
+- `WDCNN/QCNN/SimpleCNN` 同样按通道独立提取特征，再对通道特征做 mean 融合。
 - `LSTM` 对每个通道随机抽取局部 patch，独立编码后做 mean 融合。
 - `C-Transformer` 对每个通道分别生成 CNN token 并编码，再做 mean 融合。
 - `HSE` 的 tokenizer 在原始多通道样本上随机采样
@@ -267,7 +271,7 @@ cli_args/unifault.py      UniFault 专属参数
 cli_args/time_frequency.py time_only/freq_only/timefreq 分支参数
 cli_args/stft_vit.py      STFT-ViT 专属参数
 cli_args/tf_profm.py      TF-ProFM 专属参数
-cli_args/cnn_baselines.py WDCNN/QCNN 专属参数
+cli_args/cnn_baselines.py CNN baseline 专属参数
 cli_args/lstm_baseline.py LSTM 专属参数
 cli_args/c_transformer.py C-Transformer 专属参数
 cli_args/hse.py           HSE 专属参数
@@ -342,9 +346,12 @@ TF-ProFM only:
   --tf_profm_heads
   --tf_profm_feature_dim
 
-WDCNN/QCNN only:
+WDCNN/QCNN/SimpleCNN only:
   --cnn_baseline_input_len
   --cnn_baseline_embedding_dim
+  --cnn_baseline_pool_bins
+  --cnn_baseline_input_representation {time,global_fft,patch_fft}
+  --cnn_patch_fft_bins_per_patch
 
 LSTM only:
   --lstm_input_len
@@ -361,6 +368,13 @@ C-Transformer only:
   --c_transformer_d_model
   --c_transformer_heads
   --c_transformer_layers
+
+SimpleTransformer only:
+  --simple_transformer_patch_size
+  --simple_transformer_d_model
+  --simple_transformer_heads
+  --simple_transformer_layers
+  --simple_transformer_ffn_multiplier
 
 HSE only:
   --hse_patch_size_l
@@ -413,6 +427,10 @@ train data augmentation:
   --augment_scale_std
   --augment_shift_ratio
   --augment_probability
+
+input length preprocessing:
+  --input_length_mode {auto,preserve,resample,truncate}
+  --input_target_len
 ```
 
 ```text
@@ -605,6 +623,41 @@ python main.py \
 上面的命令读取 `data/Finetuning/PU/train_5shot.parquet`（或 `.h5`）。
 不传该参数或设置为 `0` 时，保持原有的 `train_1p`、`train` 查找顺序。
 
+### PU 1% 输入处理消融
+
+下面的 sweep 使用轻量 `SimpleTransformer`，只运行 seed 42，并固定读取 PU 的
+`train_1p.parquet`：
+
+```bash
+python main.py \
+  --sweep_config configs/experiments/ablations/pu_1p_input_processing_tiny.yaml
+```
+
+它包含 9 个实验：
+
+```text
+输入长度:
+  preserve       完整 0.1 s，即 PU 的 6400 个原始点
+  resample       完整 0.1 s 线性重采样到 1024 点
+  truncate       取前 1024 个原始点，即 64 kHz 下的 0.016 s
+
+输入表示:
+  time            原始时域序列
+  global_fft      全局 FFT 的前 600 个非 DC bins
+  patch_fft       16 个物理时间 patch，各取 32 个非 DC FFT bins
+  stft            log-STFT -> 16×2 Conv2d patch tokens
+```
+
+四种表示均使用 SimpleTransformer。STFT 使用 10 ms Hann 窗、5 ms hop、
+单个 `0-32 kHz` 频带和 `Conv2d(kernel=stride=(16,2))` tokenization。
+截取条件的
+`window_seconds` 设置为 `0.016`，记录其真实物理时长；模型的实际输入长度
+在时域完整条件为 6400，其余条件为 1024。全局 FFT 的 600 个值和 patch FFT
+的 512 个值会零填充到 1024。模型使用 64 点非重叠 patch、`d_model=64`、
+2 层、4 heads、动态正弦位置编码和 mean pooling，不使用 CLS。所有条件参数量
+固定；不同输入长度只改变 token 数。当前 YAML 只启用了完整 0.1 秒的
+Global FFT 和 STFT 两项，其余实验保留为注释。
+
 更多结构说明见：
 
 - `docs/code_summary.md`：代码结构总览。
@@ -613,3 +666,5 @@ python main.py \
 - `docs/short_window_adapted_fisher.md`：adapted-FISHER 的 STFT token、
   masked-MSE 预训练、通道处理和 KNN 评估。
 - `notebooks/visualize_timefreq.md`：特征聚类和频率归因可视化示例。
+- `notebooks/visualize_pu_1p_raw_tsne.md`：不加载模型，直接比较 PU 1p
+  九种输入处理的 t-SNE。

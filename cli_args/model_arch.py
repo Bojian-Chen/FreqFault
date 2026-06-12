@@ -3,6 +3,7 @@ from cli_args.cnn_baselines import add_cnn_baseline_arguments
 from cli_args.fisher import add_fisher_arguments
 from cli_args.hse import add_hse_arguments
 from cli_args.lstm_baseline import add_lstm_baseline_arguments
+from cli_args.simple_transformer import add_simple_transformer_arguments
 from cli_args.stft_vit import add_stft_vit_arguments
 from cli_args.tf_profm import add_tf_profm_arguments
 from cli_args.time_frequency import add_time_frequency_arguments
@@ -40,5 +41,6 @@ def add_model_arguments(parser):
     add_cnn_baseline_arguments(parser)
     add_lstm_baseline_arguments(parser)
     add_c_transformer_arguments(parser)
+    add_simple_transformer_arguments(parser)
     add_hse_arguments(parser)
     add_fisher_arguments(parser)

@@ -51,6 +51,8 @@ def build_parser():
             "TF-ProFM",
             "WDCNN",
             "QCNN",
+            "SimpleCNN",
+            "SimpleTransformer",
             "LSTM",
             "C-Transformer",
             "HSE",
@@ -59,7 +61,8 @@ def build_parser():
         default="timefreq",
         help=(
             "Backbone architecture: unifault, time_only, freq_only, "
-            "timefreq, stft_vit, TF-ProFM, WDCNN, QCNN, LSTM, or "
+            "timefreq, stft_vit, TF-ProFM, WDCNN, QCNN, SimpleCNN, "
+            "SimpleTransformer, LSTM, or "
             "C-Transformer, HSE, or short_window_adapted_fisher."
         ),
     )

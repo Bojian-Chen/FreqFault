@@ -25,6 +25,8 @@ current CLI organization and the checks that should be run after edits.
   masked-MSE pretraining, checkpoint transfer, and KNN evaluation.
 - `notebooks/visualize_timefreq.md`: feature and frequency-attribution
   visualization examples.
+- `notebooks/visualize_pu_1p_raw_tsne.py`: model-free PU train_1p t-SNE
+  comparison across three length treatments and three representations.
 
 ## CLI Argument Layout
 
@@ -51,9 +53,11 @@ Put the rest of the arguments in `cli_args/`:
   branch arguments, including optional branch-local model dimension overrides.
 - `cli_args/stft_vit.py`: STFT-ViT-only arguments.
 - `cli_args/tf_profm.py`: TF-ProFM-only arguments.
-- `cli_args/cnn_baselines.py`: WDCNN/QCNN input and feature dimensions.
+- `cli_args/cnn_baselines.py`: WDCNN/QCNN/SimpleCNN input and feature dimensions.
 - `cli_args/lstm_baseline.py`: random-patch LSTM arguments.
 - `cli_args/c_transformer.py`: CNN tokenizer and Transformer arguments.
+- `cli_args/simple_transformer.py`: patch size and lightweight Transformer
+  dimensions for input-processing ablations.
 - `cli_args/hse.py`: HSE random physical-time patch arguments.
 - `cli_args/fisher.py`: short-window adapted-FISHER STFT, patch, and
   Transformer arguments.
@@ -88,7 +92,8 @@ and scripts are updated together.
 
 Current architecture-specific training contracts:
 
-- `WDCNN`, `QCNN`, `LSTM`, and `C-Transformer` are supervised-only baselines.
+- `WDCNN`, `QCNN`, `SimpleCNN`, `SimpleTransformer`, `LSTM`, and
+  `C-Transformer` are supervised-only baselines.
 - `HSE` supports contrastive pretraining followed by neural fine-tuning.
 - `short_window_adapted_fisher` uses single-channel masked spectrogram-patch
   MSE pretraining. Its default config freezes the pretrained encoder and
@@ -96,6 +101,14 @@ Current architecture-specific training contracts:
 - `timefreq_fusion: learned_gate` is supervised target-label fusion. Keep it
   out of KNN configs; `fusion.*` and `head.*` must use the task learning rate,
   while branch parameters follow `finetune_backbone_lr_scale`.
+- Explicit `input_length_mode` preprocessing must happen before FFT/STFT.
+  When truncation changes physical duration, configs must update
+  `window_seconds`; do not silently interpret a shorter raw segment as the
+  original duration.
+- The PU 1% input-processing ablation uses SimpleTransformer and compares full 6400-point
+  input, full-window resampling to 1024 points, and the first 1024 raw points,
+  with time, global FFT, patch-FFT, and Conv2d-tokenized STFT representations.
+  Dynamic sinusoidal positions keep parameter count fixed across token counts.
 - For `stage: all`, the fine-tuning/KNN phase must consume the
   `best_pretrain.pt` produced by the same run when no external checkpoint is
   configured.
@@ -257,6 +270,11 @@ python main.py \
 
 Check that the MSE checkpoint loads into the KNN extractor without missing
 encoder tensors and that both reference and test features have shape `[B, D]`.
+
+For input-processing sweeps, verify the transformed sample shape from each
+length mode and confirm the selected training file (`train_1p`, K-shot, or
+full train) in the dataset summary. A one-batch forward check is insufficient
+when a new representation is added; run train, validation, and test once.
 
 ## Parquet DataLoader Notes
 

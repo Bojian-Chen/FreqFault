@@ -1,0 +1,60 @@
+# TimeFreq contrastive pretraining followed by default-dataset 1% fine-tuning.
+#
+# Frequency path:
+#   complete 0.1 s signal -> global rFFT -> remove DC -> first 800 bins
+#   -> zero-pad to 832 only for patch alignment -> Conv1d patches of 64 bins
+#
+# Run with:
+#   python main.py --sweep_config configs/experiments/ablations/timefreq_1p_global_fft_patch_800.yaml
+
+base_config: ../../base_configs/base_timefreq_server.yaml
+
+base:
+  stage: all
+  model_arch: timefreq
+  pretrain_method: contrastive
+  finetune_method: train
+  finetune_shot: 0
+  pretrained_path: ""
+  pretrained_run: ""
+  seed: 42
+  pretrain_data_dir: /home/xyc3090/data1/PHMFD-data-prepocessing/Process_data/
+  finetune_data_dir: /home/xyc3090/data1/PHMFD-data-prepocessing/Process_data/
+  # stage=all uses the default pretrain/finetune datasets inherited from
+  # base_timefreq_server.yaml. The best checkpoint from this run's pretraining
+  # stage is passed automatically to every downstream fine-tuning dataset.
+  input_length_mode: preserve
+  input_target_len: 0
+  window_seconds: 0.1
+
+  data_normalize: none
+  time_data_normalize: none
+  freq_fft_source_normalize: sample_zscore
+  freq_data_normalize: none
+  augment_methods: []
+
+  # Time branch: 0.1 s / 0.00625 s = 16 physical-time patches.
+  time_patch_seconds: 0.00625
+  time_patch_attention: mha
+
+  # Frequency branch: one global FFT followed by 64-bin Conv1d patches.
+  freq_tokenizer: fft_patch_conv
+  freq_max_bins: 800
+  freq_patch_size: 64
+
+
+  time_frequency_embed_dim: 64
+  time_frequency_heads: 2
+  timefreq_fusion: concat
+  dropout: 0.1
+
+  finetune_batch_size: 16
+  eval_batch_size: 256
+  finetune_lr: 0.001
+  finetune_weight_decay: 0.0005
+  early_stopping_patience: 5
+
+experiments:
+  - name: timefreq_global_fft_patch800_pretrain_finetune_seed42
+    overrides:
+      run_name: timefreq_global_fft_patch800_pretrain_finetune_seed42

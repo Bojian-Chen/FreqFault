@@ -1,4 +1,4 @@
-# Shared base config for the reproduced BearingGearboxFM WDCNN/QCNN baselines.
+# Shared base config for WDCNN/QCNN/SimpleCNN supervised baselines.
 #
 # Length handling:
 # - L < cnn_baseline_input_len: linear resampling
@@ -33,6 +33,10 @@ augment_probability: 0.5
 
 cnn_baseline_input_len: 2048
 cnn_baseline_embedding_dim: 100
+# 0 preserves the reproduced baseline's direct flattening behavior.
+cnn_baseline_pool_bins: 0
+cnn_baseline_input_representation: time
+cnn_patch_fft_bins_per_patch: 32
 dropout: 0.0
 window_seconds: 0.1
 

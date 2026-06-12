@@ -118,11 +118,77 @@ class ResampleShortTruncateLong:
         return x.squeeze(0).contiguous()
 
 
+class TruncateLength:
+    def __init__(self, target_len):
+        self.target_len = int(target_len)
+
+    def __call__(self, x):
+        if self.target_len <= 0:
+            return x
+        if x.shape[-1] < self.target_len:
+            raise ValueError(
+                "Cannot truncate input length %d to a longer target %d"
+                % (x.shape[-1], self.target_len)
+            )
+        return x[..., :self.target_len].contiguous()
+
+
 class FFTMagnitude:
     def __call__(self, x):
         length = max(1, int(x.shape[-1]))
         spec = torch.fft.rfft(x.float(), dim=-1).abs() / float(length)
         return spec.contiguous()
+
+
+class PatchFFTMagnitude:
+    def __init__(self, window_seconds, patch_seconds, bins_per_patch,
+                 window="rect"):
+        self.window_seconds = float(window_seconds)
+        self.patch_seconds = float(patch_seconds)
+        self.bins_per_patch = int(bins_per_patch)
+        self.window = str(window)
+        if self.window_seconds <= 0:
+            raise ValueError("window_seconds must be > 0")
+        if self.patch_seconds <= 0:
+            raise ValueError("patch_seconds must be > 0")
+        if self.bins_per_patch <= 0:
+            raise ValueError("bins_per_patch must be > 0")
+        if self.window not in ["rect", "hann"]:
+            raise ValueError("window must be rect or hann")
+        self.num_patches = max(
+            1,
+            int(np.ceil(self.window_seconds / self.patch_seconds - 1e-9)),
+        )
+
+    def __call__(self, x):
+        seq_len = int(x.shape[-1])
+        patches = []
+        for patch_id in range(self.num_patches):
+            start = (patch_id * seq_len) // self.num_patches
+            end = ((patch_id + 1) * seq_len) // self.num_patches
+            patch = x[..., start:end].float()
+            patch_len = int(patch.shape[-1])
+            if patch_len < 2:
+                magnitude = x.new_zeros(x.shape[0], 0)
+            else:
+                if self.window == "hann":
+                    window = torch.hann_window(
+                        patch_len,
+                        periodic=True,
+                        device=patch.device,
+                        dtype=patch.dtype,
+                    )
+                    patch = patch * window
+                magnitude = torch.fft.rfft(patch, dim=-1).abs()
+                magnitude = magnitude[..., 1:] / float(patch_len)
+            magnitude = magnitude[..., :self.bins_per_patch]
+            if magnitude.shape[-1] < self.bins_per_patch:
+                magnitude = F.pad(
+                    magnitude,
+                    (0, self.bins_per_patch - magnitude.shape[-1]),
+                )
+            patches.append(magnitude)
+        return torch.cat(patches, dim=-1).contiguous()
 
 
 class TimeFrequencyPair:
@@ -351,22 +417,42 @@ class DummyTarget:
 
 
 def _time_length_transform(target_seq_len, length_mode):
+    if length_mode == "preserve":
+        return None
     if length_mode == "resample_short_truncate_long":
         return ResampleShortTruncateLong(target_seq_len)
     if length_mode == "resample":
         return ResampleLength(target_seq_len)
+    if length_mode == "truncate":
+        return TruncateLength(target_seq_len)
     raise ValueError("Unsupported time length mode: %s" % length_mode)
 
 
 def build_base_transform(target_seq_len=0, input_domain="time",
-                         time_length_mode="resample"):
+                         time_length_mode="resample", window_seconds=0.1,
+                         time_patch_seconds=0.00625,
+                         patch_fft_bins_per_patch=32,
+                         patch_fft_window="rect"):
     transforms = [ToChannelFirst()]
+    length_transform = _time_length_transform(
+        target_seq_len,
+        time_length_mode,
+    )
+    if length_transform is not None:
+        transforms.append(length_transform)
     if input_domain == "fft_mag":
         transforms.append(FFTMagnitude())
+    elif input_domain == "patch_fft_mag":
+        transforms.append(PatchFFTMagnitude(
+            window_seconds=window_seconds,
+            patch_seconds=time_patch_seconds,
+            bins_per_patch=patch_fft_bins_per_patch,
+            window=patch_fft_window,
+        ))
     elif input_domain == "timefreq":
         transforms.append(TimeFrequencyPair())
     elif input_domain == "time":
-        transforms.append(_time_length_transform(target_seq_len, time_length_mode))
+        pass
     elif input_domain == "time_masked":
         pass
     elif input_domain == "stft":
@@ -397,7 +483,10 @@ def build_transform(data_normalize="none", augment_methods=None,
                     time_length_mode="resample",
                     window_seconds=0.1, stft_window_seconds=0.01,
                     stft_stride_seconds=0.005,
-                    stft_band_edges_hz="0,1000,2000,4000,8000,12000"):
+                    stft_band_edges_hz="0,1000,2000,4000,8000,12000",
+                    time_patch_seconds=0.00625,
+                    patch_fft_bins_per_patch=32,
+                    patch_fft_window="rect"):
     time_data_normalize = data_normalize if time_data_normalize is None else time_data_normalize
     freq_data_normalize = data_normalize if freq_data_normalize is None else freq_data_normalize
     freq_fft_source_normalize = (
@@ -414,6 +503,12 @@ def build_transform(data_normalize="none", augment_methods=None,
             shift_ratio=shift_ratio,
             probability=augment_probability,
         ))
+    length_transform = _time_length_transform(
+        target_seq_len,
+        time_length_mode,
+    )
+    if length_transform is not None:
+        transforms.append(length_transform)
     if input_domain == "stft":
         transforms.append(STFTSpectrogram(
             window_seconds=window_seconds,
@@ -457,8 +552,35 @@ def build_transform(data_normalize="none", augment_methods=None,
         if normalizer is not None:
             transforms.append(normalizer)
         return ComposeTransforms(transforms)
+    elif input_domain == "patch_fft_mag":
+        source_stats = (
+            dataset_stats.get("freq_source")
+            if isinstance(dataset_stats, dict)
+            else dataset_stats
+        )
+        freq_stats = (
+            dataset_stats.get("freq")
+            if isinstance(dataset_stats, dict)
+            else None
+        )
+        source_normalizer = _build_normalizer(
+            freq_fft_source_normalize,
+            source_stats,
+        )
+        if source_normalizer is not None:
+            transforms.append(source_normalizer)
+        transforms.append(PatchFFTMagnitude(
+            window_seconds=window_seconds,
+            patch_seconds=time_patch_seconds,
+            bins_per_patch=patch_fft_bins_per_patch,
+            window=patch_fft_window,
+        ))
+        normalizer = _build_normalizer(freq_data_normalize, freq_stats)
+        if normalizer is not None:
+            transforms.append(normalizer)
+        return ComposeTransforms(transforms)
     elif input_domain == "time":
-        transforms.append(_time_length_transform(target_seq_len, time_length_mode))
+        pass
     elif input_domain == "time_masked":
         pass
     elif input_domain == "stft":
@@ -678,11 +800,53 @@ def _uses_train_stats(data_normalize):
     return data_normalize in ["train_zscore", "train_minmax"]
 
 
-def _frequency_stats_transform(source_normalizer=None):
+def _length_prefix_transform(target_seq_len, time_length_mode):
     transforms = [ToChannelFirst()]
+    length_transform = _time_length_transform(
+        target_seq_len,
+        time_length_mode,
+    )
+    if length_transform is not None:
+        transforms.append(length_transform)
+    return transforms
+
+
+def _frequency_stats_transform(
+    source_normalizer=None,
+    target_seq_len=0,
+    time_length_mode="preserve",
+):
+    transforms = _length_prefix_transform(
+        target_seq_len,
+        time_length_mode,
+    )
     if source_normalizer is not None:
         transforms.append(source_normalizer)
     transforms.append(FFTMagnitude())
+    return ComposeTransforms(transforms)
+
+
+def _patch_frequency_stats_transform(
+    source_normalizer=None,
+    target_seq_len=0,
+    time_length_mode="preserve",
+    window_seconds=0.1,
+    time_patch_seconds=0.00625,
+    patch_fft_bins_per_patch=32,
+    patch_fft_window="rect",
+):
+    transforms = _length_prefix_transform(
+        target_seq_len,
+        time_length_mode,
+    )
+    if source_normalizer is not None:
+        transforms.append(source_normalizer)
+    transforms.append(PatchFFTMagnitude(
+        window_seconds=window_seconds,
+        patch_seconds=time_patch_seconds,
+        bins_per_patch=patch_fft_bins_per_patch,
+        window=patch_fft_window,
+    ))
     return ComposeTransforms(transforms)
 
 
@@ -690,7 +854,11 @@ def compute_dataset_stats(data_paths, data_normalize="none", target_seq_len=0,
                           input_domain="time", time_data_normalize=None,
                           freq_data_normalize=None,
                           freq_fft_source_normalize=None,
-                          time_length_mode="resample"):
+                          time_length_mode="resample",
+                          window_seconds=0.1,
+                          time_patch_seconds=0.00625,
+                          patch_fft_bins_per_patch=32,
+                          patch_fft_window="rect"):
     time_data_normalize = data_normalize if time_data_normalize is None else time_data_normalize
     freq_data_normalize = data_normalize if freq_data_normalize is None else freq_data_normalize
     freq_fft_source_normalize = (
@@ -704,13 +872,23 @@ def compute_dataset_stats(data_paths, data_normalize="none", target_seq_len=0,
             stats["time"] = _compute_stats_for_transform(
                 data_paths,
                 time_data_normalize,
-                ToChannelFirst(),
+                ComposeTransforms(
+                    _length_prefix_transform(
+                        target_seq_len,
+                        time_length_mode,
+                    )
+                ),
             )
         if _uses_train_stats(freq_fft_source_normalize):
             stats["freq_source"] = _compute_stats_for_transform(
                 data_paths,
                 freq_fft_source_normalize,
-                ToChannelFirst(),
+                ComposeTransforms(
+                    _length_prefix_transform(
+                        target_seq_len,
+                        time_length_mode,
+                    )
+                ),
             )
         if _uses_train_stats(freq_data_normalize):
             source_normalizer = _build_normalizer(
@@ -720,7 +898,11 @@ def compute_dataset_stats(data_paths, data_normalize="none", target_seq_len=0,
             stats["freq"] = _compute_stats_for_transform(
                 data_paths,
                 freq_data_normalize,
-                _frequency_stats_transform(source_normalizer),
+                _frequency_stats_transform(
+                    source_normalizer,
+                    target_seq_len=target_seq_len,
+                    time_length_mode=time_length_mode,
+                ),
             )
         return stats if stats else None
 
@@ -730,7 +912,12 @@ def compute_dataset_stats(data_paths, data_normalize="none", target_seq_len=0,
             stats["freq_source"] = _compute_stats_for_transform(
                 data_paths,
                 freq_fft_source_normalize,
-                ToChannelFirst(),
+                ComposeTransforms(
+                    _length_prefix_transform(
+                        target_seq_len,
+                        time_length_mode,
+                    )
+                ),
             )
         if _uses_train_stats(freq_data_normalize):
             source_normalizer = _build_normalizer(
@@ -740,13 +927,52 @@ def compute_dataset_stats(data_paths, data_normalize="none", target_seq_len=0,
             stats["freq"] = _compute_stats_for_transform(
                 data_paths,
                 freq_data_normalize,
-                _frequency_stats_transform(source_normalizer),
+                _frequency_stats_transform(
+                    source_normalizer,
+                    target_seq_len=target_seq_len,
+                    time_length_mode=time_length_mode,
+                ),
+            )
+        return stats if stats else None
+
+    if input_domain == "patch_fft_mag":
+        stats = {}
+        if _uses_train_stats(freq_fft_source_normalize):
+            stats["freq_source"] = _compute_stats_for_transform(
+                data_paths,
+                freq_fft_source_normalize,
+                ComposeTransforms(
+                    _length_prefix_transform(
+                        target_seq_len,
+                        time_length_mode,
+                    )
+                ),
+            )
+        if _uses_train_stats(freq_data_normalize):
+            source_normalizer = _build_normalizer(
+                freq_fft_source_normalize,
+                stats.get("freq_source"),
+            )
+            stats["freq"] = _compute_stats_for_transform(
+                data_paths,
+                freq_data_normalize,
+                _patch_frequency_stats_transform(
+                    source_normalizer,
+                    target_seq_len=target_seq_len,
+                    time_length_mode=time_length_mode,
+                    window_seconds=window_seconds,
+                    time_patch_seconds=time_patch_seconds,
+                    patch_fft_bins_per_patch=patch_fft_bins_per_patch,
+                    patch_fft_window=patch_fft_window,
+                ),
             )
         return stats if stats else None
 
     effective_normalize = data_normalize
     if input_domain in ["time", "time_masked"]:
         effective_normalize = time_data_normalize
+    elif input_domain == "patch_fft_mag":
+        effective_normalize = freq_data_normalize
 
     if not _uses_train_stats(effective_normalize):
         return None
@@ -757,6 +983,10 @@ def compute_dataset_stats(data_paths, data_normalize="none", target_seq_len=0,
         target_seq_len=target_seq_len,
         input_domain=input_domain,
         time_length_mode=time_length_mode,
+        window_seconds=window_seconds,
+        time_patch_seconds=time_patch_seconds,
+        patch_fft_bins_per_patch=patch_fft_bins_per_patch,
+        patch_fft_window=patch_fft_window,
     )
     return _compute_stats_for_transform(data_paths, effective_normalize, base_transform)
 

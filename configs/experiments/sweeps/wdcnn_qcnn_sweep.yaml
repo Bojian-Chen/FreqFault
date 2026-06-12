@@ -1,0 +1,41 @@
+# WDCNN/QCNN supervised baseline sweep over three seeds.
+# Run with:
+#   python main.py --sweep_config configs/experiments/sweeps/wdcnn_qcnn_sweep.yaml
+
+base_config: ../../base_configs/base_cnn_baselines.yaml
+
+base:
+  stage: finetune
+  finetune_method: train
+  finetune_shot: 0
+
+experiments:
+  - name: wdcnn_default_seed42
+    overrides:
+      model_arch: WDCNN
+      seed: 42
+
+  - name: wdcnn_default_seed43
+    overrides:
+      model_arch: WDCNN
+      seed: 43
+
+  - name: wdcnn_default_seed44
+    overrides:
+      model_arch: WDCNN
+      seed: 44
+
+  - name: qcnn_default_seed42
+    overrides:
+      model_arch: QCNN
+      seed: 42
+
+  - name: qcnn_default_seed43
+    overrides:
+      model_arch: QCNN
+      seed: 43
+
+  - name: qcnn_default_seed44
+    overrides:
+      model_arch: QCNN
+      seed: 44

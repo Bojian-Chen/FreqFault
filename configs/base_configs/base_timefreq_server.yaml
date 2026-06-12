@@ -48,7 +48,7 @@ dropout: 0.1
 window_seconds: 0.1
 
 freq_tokenizer: global_fft
-freq_max_bins: 600
+freq_max_bins: 800
 freq_tail_stats: true
 freq_position_encoding: harmonic_pope
 freq_pope_harmonics: "2,3,4,5"

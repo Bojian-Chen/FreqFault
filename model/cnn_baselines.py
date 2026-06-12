@@ -103,9 +103,18 @@ class _ChannelMeanCNNBackbone(nn.Module):
     def __init__(self, args, feature_extractor):
         super().__init__()
         self.input_len = int(args.cnn_baseline_input_len)
+        self.input_representation = str(
+            getattr(args, "cnn_baseline_input_representation", "time")
+        )
         self.embedding_dim = int(args.cnn_baseline_embedding_dim)
         self.num_classes = int(args.num_classes)
         self.feature_extractor = feature_extractor
+        self.pool_bins = int(getattr(args, "cnn_baseline_pool_bins", 0))
+        self.feature_pool = (
+            nn.AdaptiveAvgPool1d(self.pool_bins)
+            if self.pool_bins > 0
+            else nn.Identity()
+        )
 
         flattened_dim = self._infer_flattened_dim()
         self.feature_projector = nn.Sequential(
@@ -124,6 +133,7 @@ class _ChannelMeanCNNBackbone(nn.Module):
         with torch.no_grad():
             dummy = torch.zeros(1, 1, self.input_len)
             output = self.feature_extractor(dummy)
+            output = self.feature_pool(output)
         self.feature_extractor.train(was_training)
         flattened_dim = int(output.flatten(start_dim=1).shape[1])
         if flattened_dim <= 0:
@@ -134,19 +144,35 @@ class _ChannelMeanCNNBackbone(nn.Module):
         return flattened_dim
 
     def forward(self, x):
+        if isinstance(x, dict):
+            if self.input_representation != "global_fft":
+                raise TypeError(
+                    "CNN baseline received a dict for %s input"
+                    % self.input_representation
+                )
+            x = x.get("freq_x")
+            if x is None:
+                raise KeyError("global_fft CNN input requires freq_x")
         if x.ndim != 3:
             raise ValueError(
                 "CNN baseline expects input shape [B, C, L], got %s"
                 % (tuple(x.shape),)
             )
-        if int(x.shape[-1]) != self.input_len:
-            raise ValueError(
-                "CNN baseline input length is %d, but model was built for %d"
-                % (int(x.shape[-1]), self.input_len)
-            )
+        input_len = int(x.shape[-1])
+        if self.input_representation == "time":
+            if input_len != self.input_len:
+                raise ValueError(
+                    "CNN baseline input length is %d, but model was built for %d"
+                    % (input_len, self.input_len)
+                )
+        elif input_len < self.input_len:
+            x = F.pad(x, (0, self.input_len - input_len))
+        elif input_len > self.input_len:
+            x = x[..., :self.input_len]
         batch_size, num_channels, seq_len = x.shape
         x = x.reshape(batch_size * num_channels, 1, seq_len)
-        x = self.feature_extractor(x).flatten(start_dim=1)
+        x = self.feature_extractor(x)
+        x = self.feature_pool(x).flatten(start_dim=1)
         x = self.feature_projector(x)
         x = x.view(batch_size, num_channels, self.embedding_dim)
         return x.mean(dim=1)
@@ -170,6 +196,18 @@ class WDCNNBackbone(_ChannelMeanCNNBackbone):
             _conv_block(nn.Conv1d, 32, 64, 3, 1, 1),
             _conv_block(nn.Conv1d, 64, 64, 3, 1, 1),
             _conv_block(nn.Conv1d, 64, 64, 3, 1, 0),
+        )
+        super().__init__(args, feature_extractor)
+
+
+class SimpleCNNBackbone(_ChannelMeanCNNBackbone):
+    """Small ordinary Conv1d baseline for input-processing comparisons."""
+
+    def __init__(self, args):
+        feature_extractor = nn.Sequential(
+            _conv_block(nn.Conv1d, 1, 16, 7, 2, 3),
+            _conv_block(nn.Conv1d, 16, 32, 5, 2, 2),
+            _conv_block(nn.Conv1d, 32, 64, 3, 2, 1),
         )
         super().__init__(args, feature_extractor)
 

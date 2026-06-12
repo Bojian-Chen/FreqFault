@@ -71,7 +71,7 @@ def add_time_frequency_arguments(parser):
     group.add_argument(
         "--freq_max_bins",
         type=int,
-        default=600,
+        default=800,
         help=(
             "freq_only/timefreq: keep the first N non-DC FFT bins. "
             "Use 0 to keep all non-DC bins in each batch."

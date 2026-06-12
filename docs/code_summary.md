@@ -37,6 +37,8 @@ stft_vit  -> STFT 分带 ViT 分支
 TF-ProFM  -> BearingGearboxFM 随机频域 patch + ContrastCluster
 WDCNN     -> 监督一维 CNN baseline
 QCNN      -> 监督 QCNN baseline
+SimpleCNN -> 三层普通 Conv1d 输入处理消融 baseline
+SimpleTransformer -> 线性 patch embedding + 无 CLS Transformer baseline
 LSTM      -> 随机局部 patch LSTM baseline
 C-Transformer -> 多层 CNN tokenizer + 无 CLS Transformer baseline
 HSE       -> 随机物理时间/通道 patch tokenizer + UniFault Transformer
@@ -59,6 +61,8 @@ unifault  -> Transformer_bkbone / MaskedAutoencoderTimeSeries
 TF-ProFM  -> TFProFMBackbone
 WDCNN     -> WDCNNBackbone
 QCNN      -> QCNNBackbone
+SimpleCNN -> SimpleCNNBackbone
+SimpleTransformer -> SimpleTransformerBackbone
 LSTM      -> LSTMBaselineBackbone
 C-Transformer -> CTransformerBackbone
 HSE       -> HSEBackbone
@@ -102,10 +106,39 @@ timefreq + global_fft                     -> input_domain=timefreq
 timefreq + patch_fft / fft_patch_conv     -> input_domain=time_masked
 stft_vit                                  -> input_domain=stft
 TF-ProFM                                  -> input_domain=time
-WDCNN/QCNN/LSTM/C-Transformer             -> input_domain=time
+WDCNN/QCNN/SimpleCNN + time               -> input_domain=time
+WDCNN/QCNN/SimpleCNN + global_fft         -> input_domain=fft_mag
+WDCNN/QCNN/SimpleCNN + patch_fft          -> input_domain=patch_fft_mag
+LSTM/C-Transformer                        -> input_domain=time
+SimpleTransformer + time                  -> input_domain=time
+SimpleTransformer + global_fft            -> input_domain=fft_mag
+SimpleTransformer + patch_fft             -> input_domain=patch_fft_mag
+SimpleTransformer + stft                  -> input_domain=stft
 HSE                                       -> input_domain=time_masked
 short_window_adapted_fisher                -> input_domain=time_masked
 ```
+
+原始点数处理由 `input_length_mode` 控制，并在 FFT、local FFT tokenizer
+或 STFT 之前执行：
+
+```text
+auto      -> 保留各架构原有行为
+preserve  -> 保留全部原始点
+resample  -> 线性插值到 input_target_len
+truncate  -> 保留前 input_target_len 个原始点
+```
+
+显式 `resample/truncate` 时必须设置正的 `input_target_len`。如果 truncate
+改变了样本实际物理时长，调用方还必须同步修改 `window_seconds`，否则 FFT
+频率坐标和 STFT 采样率会被错误推断。
+
+PU 1% 输入处理消融见
+`configs/experiments/ablations/pu_1p_input_processing_tiny.yaml`。该 sweep
+固定 seed 42 和 SimpleTransformer，比较完整 6400 点、完整 0.1 秒重采样到
+1024 点以及
+前 1024 个原始点三种输入处理。模型支持时域、全局 FFT、patch 后 FFT 和
+Conv2d-tokenized STFT；当前 YAML 启用完整 0.1 秒的 Global FFT 与 STFT。
+动态正弦位置编码使不同 token 数共享同一组参数。
 
 对应 transform/collate：
 
@@ -832,6 +865,8 @@ STFT-ViT：
 数据：
 
 ```text
+--input_length_mode {auto,preserve,resample,truncate}
+--input_target_len 0
 --data_normalize {none,sample_zscore,sample_minmax,train_zscore,train_minmax}
 --augment_methods jitter scale shift
 --augment_jitter_std 0.01

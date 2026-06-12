@@ -67,6 +67,10 @@ def run_core_lines(args):
         % float(getattr(args, "freq_self_contrast_weight", 0.0)),
         "time_fft_recon_bins: %d" % int(getattr(args, "time_fft_recon_bins", 0)),
         "window_seconds: %.8g" % args.window_seconds,
+        "input_length_mode: %s"
+        % getattr(args, "input_length_mode", "auto"),
+        "input_target_len: %d"
+        % int(getattr(args, "input_target_len", 0)),
     ]
     if args.model_arch in ["time_only", "timefreq"]:
         lines.append("time_patch_seconds: %.8g" % args.time_patch_seconds)
@@ -120,11 +124,36 @@ def run_core_lines(args):
             "tf_profm_time_shift: %d" % args.tf_profm_time_shift,
             "tf_profm_noise_std: %.8g" % args.tf_profm_noise_std,
         ])
-    if args.model_arch in ["WDCNN", "QCNN"]:
+    if args.model_arch in ["WDCNN", "QCNN", "SimpleCNN"]:
         lines.extend([
             "cnn_baseline_input_len: %d" % args.cnn_baseline_input_len,
             "cnn_baseline_embedding_dim: %d"
             % args.cnn_baseline_embedding_dim,
+            "cnn_baseline_pool_bins: %d" % args.cnn_baseline_pool_bins,
+            "cnn_baseline_input_representation: %s"
+            % args.cnn_baseline_input_representation,
+            "cnn_patch_fft_bins_per_patch: %d"
+            % args.cnn_patch_fft_bins_per_patch,
+        ])
+    if args.model_arch == "SimpleTransformer":
+        lines.extend([
+            "cnn_baseline_input_len: %d" % args.cnn_baseline_input_len,
+            "cnn_baseline_input_representation: %s"
+            % args.cnn_baseline_input_representation,
+            "cnn_patch_fft_bins_per_patch: %d"
+            % args.cnn_patch_fft_bins_per_patch,
+            "simple_transformer_patch_size: %d"
+            % args.simple_transformer_patch_size,
+            "simple_transformer_d_model: %d"
+            % args.simple_transformer_d_model,
+            "simple_transformer_heads: %d"
+            % args.simple_transformer_heads,
+            "simple_transformer_layers: %d"
+            % args.simple_transformer_layers,
+            "simple_transformer_ffn_multiplier: %d"
+            % args.simple_transformer_ffn_multiplier,
+            "stft_patch_freq_bins: %d" % args.stft_patch_freq_bins,
+            "stft_patch_time_frames: %d" % args.stft_patch_time_frames,
         ])
     if args.model_arch == "LSTM":
         lines.extend([

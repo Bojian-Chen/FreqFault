@@ -1,5 +1,25 @@
 def add_data_arguments(parser):
     group = parser.add_argument_group("data preprocessing and augmentation")
+    group.add_argument(
+        "--input_length_mode",
+        choices=["auto", "preserve", "resample", "truncate"],
+        default="auto",
+        help=(
+            "Raw time-length preprocessing before time/FFT/STFT conversion. "
+            "auto keeps the architecture's existing behavior; preserve keeps "
+            "all points; resample interpolates to input_target_len; truncate "
+            "keeps the first input_target_len points."
+        ),
+    )
+    group.add_argument(
+        "--input_target_len",
+        type=int,
+        default=0,
+        help=(
+            "Target point count for explicit resample/truncate input length "
+            "modes. Use 0 with auto/preserve."
+        ),
+    )
     normalize_choices = [
         "none",
         "sample_zscore",
