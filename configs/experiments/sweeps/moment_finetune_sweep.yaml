@@ -1,0 +1,51 @@
+# Hugging Face pretrained MOMENT Small/Base fine-tuning over three seeds.
+# Run with:
+#   python main.py --sweep_config configs/experiments/sweeps/moment_finetune_sweep.yaml
+
+base_config: ../../base_configs/base_moment.yaml
+
+base:
+  moment_freeze_backbone: true
+
+experiments:
+  # - name: moment_pretrained_small_seed42
+  #   overrides:
+  #     model_size: small
+  #     run_name: moment_pretrained_small_seed42
+  #     seed: 42
+
+  # - name: moment_pretrained_small_seed43
+  #   overrides:
+  #     model_size: small
+  #     run_name: moment_pretrained_small_seed43
+  #     seed: 43
+
+  # - name: moment_pretrained_small_seed44
+  #   overrides:
+  #     model_size: small
+  #     run_name: moment_pretrained_small_seed44
+  #     seed: 44
+
+  - name: moment_pretrained_base_seed42
+    overrides:
+      model_size: base
+      finetune_batch_size: 8
+      eval_batch_size: 16
+      run_name: moment_pretrained_base_seed42
+      seed: 42
+
+  - name: moment_pretrained_base_seed43
+    overrides:
+      model_size: base
+      finetune_batch_size: 8
+      eval_batch_size: 16
+      run_name: moment_pretrained_base_seed43
+      seed: 43
+
+  - name: moment_pretrained_base_seed44
+    overrides:
+      model_size: base
+      finetune_batch_size: 8
+      eval_batch_size: 16
+      run_name: moment_pretrained_base_seed44
+      seed: 44

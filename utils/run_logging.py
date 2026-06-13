@@ -166,6 +166,31 @@ def run_core_lines(args):
             "lstm_head_hidden: %d" % args.lstm_head_hidden,
             "lstm_activation: %s" % args.lstm_activation,
         ])
+    if args.model_arch == "MOMENT":
+        lines.extend([
+            "moment_baseline: Hugging-Face pretrained MOMENT",
+            "moment_hf_model: %s" % args.moment_hf_model,
+            "moment_input_len: %d" % args.moment_input_len,
+            "moment_embedding_reduction: mean",
+            "moment_freeze_backbone: %s"
+            % bool(args.moment_freeze_backbone),
+            "moment_gradient_checkpointing: %s"
+            % bool(args.moment_gradient_checkpointing),
+            "moment_local_files_only: %s"
+            % bool(args.moment_local_files_only),
+        ])
+    if args.model_arch == "GPT4TS":
+        lines.extend([
+            "gpt4ts_baseline: official-style pretrained GPT-2 adaptation",
+            "gpt4ts_hf_model: %s" % args.gpt4ts_hf_model,
+            "gpt4ts_patch_size: %d" % args.gpt4ts_patch_size,
+            "gpt4ts_stride: %d" % args.gpt4ts_stride,
+            "gpt4ts_layers: %d" % args.gpt4ts_layers,
+            "gpt4ts_local_files_only: %s"
+            % bool(args.gpt4ts_local_files_only),
+            "gpt4ts_input_length: native",
+            "gpt4ts_gpt_trainable: layernorm_and_position_embedding",
+        ])
     if args.model_arch == "C-Transformer":
         lines.extend([
             "c_transformer_input_len: %d" % args.c_transformer_input_len,

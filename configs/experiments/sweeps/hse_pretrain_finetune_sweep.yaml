@@ -17,13 +17,21 @@ experiments:
     overrides:
       run_name: hse_tiny_pretrain_finetune_seed42
       seed: 42
+      stage: finetune
+      pretrained_path: "log/HSE/hse_tiny_pretrain_finetune_seed42/pretrain/best_pretrain.pt"
+      finetune_lr: 0.0001
+  # - name: hse_tiny_pretrain_finetune_seed43
+  #   overrides:
+  #     run_name: hse_tiny_pretrain_finetune_seed43
+  #     seed: 43
+  #     stage: finetune
+  #     pretrained_path: "log/HSE/hse_tiny_pretrain_finetune_seed43/pretrain/best_pretrain.pt"
+  #     finetune_lr: 0.0001
 
-  - name: hse_tiny_pretrain_finetune_seed43
-    overrides:
-      run_name: hse_tiny_pretrain_finetune_seed43
-      seed: 43
-
-  - name: hse_tiny_pretrain_finetune_seed44
-    overrides:
-      run_name: hse_tiny_pretrain_finetune_seed44
-      seed: 44
+  # - name: hse_tiny_pretrain_finetune_seed44
+  #   overrides:
+  #     run_name: hse_tiny_pretrain_finetune_seed44
+  #     seed: 44
+  #     stage: finetune
+  #     pretrained_path: "log/HSE/hse_tiny_pretrain_finetune_seed44/pretrain/best_pretrain.pt"
+  #     finetune_lr: 0.0001

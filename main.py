@@ -54,6 +54,8 @@ def build_parser():
             "SimpleCNN",
             "SimpleTransformer",
             "LSTM",
+            "MOMENT",
+            "GPT4TS",
             "C-Transformer",
             "HSE",
             "short_window_adapted_fisher",
@@ -62,7 +64,7 @@ def build_parser():
         help=(
             "Backbone architecture: unifault, time_only, freq_only, "
             "timefreq, stft_vit, TF-ProFM, WDCNN, QCNN, SimpleCNN, "
-            "SimpleTransformer, LSTM, or "
+            "SimpleTransformer, LSTM, MOMENT, GPT4TS, or "
             "C-Transformer, HSE, or short_window_adapted_fisher."
         ),
     )

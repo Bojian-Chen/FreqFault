@@ -5,7 +5,9 @@ from model.cnn_baselines import QCNNBackbone
 from model.cnn_baselines import SimpleCNNBackbone
 from model.cnn_baselines import WDCNNBackbone
 from model.hse import HSEBackbone
+from model.gpt4ts import GPT4TSBackbone
 from model.lstm_baseline import LSTMBaselineBackbone
+from model.moment_baseline import MOMENTBackbone
 from model.short_window_adapted_fisher import MaskedShortWindowAdaptedFISHER
 from model.short_window_adapted_fisher import ShortWindowAdaptedFISHER
 from model.simple_transformer import SimpleTransformerBackbone
@@ -81,6 +83,22 @@ def build_model(args, num_classes=None, for_pretraining=False):
         if for_pretraining:
             raise ValueError("LSTM is a supervised fine-tuning baseline")
         return LSTMBaselineBackbone(model_args)
+
+    if getattr(model_args, "model_arch", "unifault") == "MOMENT":
+        if for_pretraining:
+            raise ValueError(
+                "MOMENT uses its Hugging Face pretrained checkpoint and "
+                "supports framework stage=finetune only"
+            )
+        return MOMENTBackbone(model_args)
+
+    if getattr(model_args, "model_arch", "unifault") == "GPT4TS":
+        if for_pretraining:
+            raise ValueError(
+                "GPT4TS uses pretrained GPT-2 and supports "
+                "framework stage=finetune only"
+            )
+        return GPT4TSBackbone(model_args)
 
     if getattr(model_args, "model_arch", "unifault") == "C-Transformer":
         if for_pretraining:

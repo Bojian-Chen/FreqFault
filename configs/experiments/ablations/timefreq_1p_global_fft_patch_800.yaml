@@ -29,8 +29,8 @@ base:
 
   data_normalize: none
   time_data_normalize: none
-  freq_fft_source_normalize: sample_zscore
-  freq_data_normalize: none
+  freq_fft_source_normalize: none
+  freq_data_normalize: sample_minmax
   augment_methods: []
 
   # Time branch: 0.1 s / 0.00625 s = 16 physical-time patches.

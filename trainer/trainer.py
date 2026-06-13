@@ -5,6 +5,8 @@ import os
 
 import numpy as np
 
+from cli_args.moment_baseline import resolve_moment_hf_model
+from cli_args.gpt4ts import gpt4ts_patch_count
 from trainer.fine_tuning_trainer import train_finetuning
 from trainer.pretraining_trainer import train_pretraining
 from utils.config import save_args_yaml
@@ -74,6 +76,27 @@ def _positive_int_csv(value, name):
 
 
 def apply_model_config(args):
+    if args.model_arch == "GPT4TS":
+        args.embed_dim = 768
+        args.heads = 12
+        args.depth = int(args.gpt4ts_layers)
+        if int(getattr(args, "contrastive_projection_dim", 0)) <= 0:
+            args.contrastive_projection_dim = 16
+        return
+
+    if args.model_arch == "MOMENT":
+        moment_configs = {
+            "small": {"embed_dim": 512, "heads": 6, "depth": 8},
+            "base": {"embed_dim": 768, "heads": 12, "depth": 12},
+        }
+        if args.model_size not in moment_configs:
+            raise ValueError("MOMENT model_size must be small or base")
+        for key, value in moment_configs[args.model_size].items():
+            setattr(args, key, value)
+        if int(getattr(args, "contrastive_projection_dim", 0)) <= 0:
+            args.contrastive_projection_dim = 16
+        return
+
     if args.model_arch == "timefreq":
         time_frequency_embed_dim = int(getattr(args, "time_frequency_embed_dim", 0))
         time_frequency_heads = int(getattr(args, "time_frequency_heads", 0))
@@ -368,6 +391,36 @@ def configure_model_arch(args):
         for field in positive_fields:
             if int(getattr(args, field)) <= 0:
                 raise ValueError("%s must be > 0" % field)
+    elif args.model_arch == "MOMENT":
+        args.input_domain = "time"
+        if getattr(args, "stage", "finetune") != "finetune":
+            raise ValueError(
+                "MOMENT loads a Hugging Face pretrained checkpoint and "
+                "supports framework stage=finetune only"
+            )
+        if int(args.moment_input_len) != 512:
+            raise ValueError(
+                "Official MOMENT checkpoints require moment_input_len=512"
+            )
+        args.moment_hf_model = resolve_moment_hf_model(
+            args.model_size,
+            args.moment_hf_model,
+        )
+    elif args.model_arch == "GPT4TS":
+        args.input_domain = "time"
+        if getattr(args, "stage", "finetune") != "finetune":
+            raise ValueError(
+                "GPT4TS uses pretrained GPT-2 and supports "
+                "framework stage=finetune only"
+            )
+        if int(args.gpt4ts_patch_size) <= 0:
+            raise ValueError("gpt4ts_patch_size must be > 0")
+        if int(args.gpt4ts_stride) <= 0:
+            raise ValueError("gpt4ts_stride must be > 0")
+        if not 1 <= int(args.gpt4ts_layers) <= 12:
+            raise ValueError("gpt4ts_layers must be in [1, 12] for GPT-2")
+        if not str(args.gpt4ts_hf_model).strip():
+            raise ValueError("gpt4ts_hf_model must not be empty")
     elif args.model_arch == "C-Transformer":
         args.input_domain = "time"
         if getattr(args, "stage", "finetune") != "finetune":
@@ -512,6 +565,10 @@ def _resample_target_len(args):
         return int(args.cnn_baseline_input_len)
     if args.model_arch == "LSTM":
         return int(args.lstm_input_len)
+    if args.model_arch == "MOMENT":
+        return int(args.moment_input_len)
+    if args.model_arch == "GPT4TS":
+        return 0
     if args.model_arch == "C-Transformer":
         return int(args.c_transformer_input_len)
     if args.model_arch == "HSE":
@@ -527,6 +584,10 @@ def _time_length_mode(args):
     )
     if input_length_mode != "auto":
         return input_length_mode
+    if args.model_arch == "MOMENT":
+        return "resample"
+    if args.model_arch == "GPT4TS":
+        return "preserve"
     if args.model_arch in [
         "TF-ProFM",
         "WDCNN",
@@ -1175,6 +1236,23 @@ def infer_data_shape(args, train_loader, infer_labels=True):
             "seq_len (%d) must equal lstm_input_len (%d)"
             % (args.seq_len, args.lstm_input_len)
         )
+    if args.model_arch == "MOMENT" and args.seq_len != args.moment_input_len:
+        raise ValueError(
+            "seq_len (%d) must equal moment_input_len (%d)"
+            % (args.seq_len, args.moment_input_len)
+        )
+    if args.model_arch == "GPT4TS":
+        patch_num = gpt4ts_patch_count(
+            args.seq_len,
+            args.gpt4ts_patch_size,
+            args.gpt4ts_stride,
+        )
+        if patch_num > 1024:
+            raise ValueError(
+                "GPT4TS input length %d produces %d tokens, exceeding "
+                "the GPT-2 limit of 1024"
+                % (args.seq_len, patch_num)
+            )
     if (
         args.model_arch == "C-Transformer"
         and args.seq_len != args.c_transformer_input_len
@@ -1332,6 +1410,17 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
         ])
     if args.model_arch == "LSTM":
         input_parts.append("lstm_input_len=%d" % args.lstm_input_len)
+    if args.model_arch == "MOMENT":
+        input_parts.append("moment_input_len=%d" % args.moment_input_len)
+    if args.model_arch == "GPT4TS":
+        input_parts.append(
+            "gpt4ts_tokens=%d"
+            % gpt4ts_patch_count(
+                args.seq_len,
+                args.gpt4ts_patch_size,
+                args.gpt4ts_stride,
+            )
+        )
     if args.model_arch == "C-Transformer":
         input_parts.append(
             "c_transformer_input_len=%d" % args.c_transformer_input_len
@@ -1481,6 +1570,33 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
                 args.lstm_d_model,
                 args.lstm_layers,
                 args.lstm_feature_dim,
+            )
+        )
+    if args.model_arch == "MOMENT":
+        print(
+            "  MOMENT: checkpoint=%s len=%d reduction=mean "
+            "freeze_backbone=%s gradient_checkpointing=%s"
+            % (
+                args.moment_hf_model,
+                args.moment_input_len,
+                bool(args.moment_freeze_backbone),
+                bool(args.moment_gradient_checkpointing),
+            )
+        )
+    if args.model_arch == "GPT4TS":
+        print(
+            "  GPT4TS: checkpoint=%s patch=%d stride=%d tokens=%d "
+            "gpt_layers=%d channel_patch_fusion=concat"
+            % (
+                args.gpt4ts_hf_model,
+                args.gpt4ts_patch_size,
+                args.gpt4ts_stride,
+                gpt4ts_patch_count(
+                    args.seq_len,
+                    args.gpt4ts_patch_size,
+                    args.gpt4ts_stride,
+                ),
+                args.gpt4ts_layers,
             )
         )
     if args.model_arch == "C-Transformer":
@@ -1638,6 +1754,16 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
         print(
             "  LSTM input len: %s (resample short, truncate long)"
             % args.lstm_input_len
+        )
+    if args.model_arch == "MOMENT":
+        print(
+            "  MOMENT input len: %s (all samples linearly resampled)"
+            % args.moment_input_len
+        )
+    if args.model_arch == "GPT4TS":
+        print(
+            "  GPT4TS input length: %s (native length preserved)"
+            % args.seq_len
         )
     if args.model_arch == "C-Transformer":
         print(

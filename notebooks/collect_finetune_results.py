@@ -78,8 +78,9 @@ def parse_args():
         "--dataset_stats",
         action="store_true",
         help=(
-            "Also print per-dataset mean/std/variance over the matched runs. "
-            "Disabled by default."
+            "Print only test-accuracy mean/sample-standard-deviation for each dataset "
+            "across runs. ALL_DATASETS first averages datasets within each "
+            "run, then reports mean/sample-standard-deviation across runs."
         ),
     )
     parser.add_argument(
@@ -249,8 +250,8 @@ def sample_variance(nums):
 
 
 def sample_std(nums):
-    var = sample_variance(nums)
-    return math.sqrt(var) if var != "" else ""
+    variance = sample_variance(nums)
+    return math.sqrt(variance) if variance != "" else ""
 
 
 def summarize(rows):
@@ -281,27 +282,39 @@ def summarize_by_dataset(rows):
 
     summary = []
     for dataset, dataset_rows in grouped.items():
-        test_f1 = numeric_values(row["test_macro_f1"] for row in dataset_rows)
         test_acc = numeric_values(row["test_accuracy"] for row in dataset_rows)
-        val_f1 = numeric_values(row["best_val_macro_f1"] for row in dataset_rows)
+        if not test_acc:
+            continue
         summary.append(
             {
                 "dataset": dataset,
-                "runs": len(dataset_rows),
-                "mean_test_macro_f1": mean(row["test_macro_f1"] for row in dataset_rows),
-                "std_test_macro_f1": sample_std(test_f1),
-                "var_test_macro_f1": sample_variance(test_f1),
-                "mean_test_accuracy": mean(row["test_accuracy"] for row in dataset_rows),
+                "mean_test_accuracy": sum(test_acc) / len(test_acc),
                 "std_test_accuracy": sample_std(test_acc),
-                "var_test_accuracy": sample_variance(test_acc),
-                "mean_best_val_macro_f1": mean(
-                    row["best_val_macro_f1"] for row in dataset_rows
-                ),
-                "std_best_val_macro_f1": sample_std(val_f1),
-                "var_best_val_macro_f1": sample_variance(val_f1),
             }
         )
     summary.sort(key=lambda row: row["dataset"])
+
+    run_groups = {}
+    for row in rows:
+        if row["test_accuracy"] == "":
+            continue
+        run_key = row.get("run_dir", row["run_name"])
+        run_groups.setdefault(run_key, []).append(
+            float(row["test_accuracy"])
+        )
+    run_means = [
+        sum(values) / len(values)
+        for values in run_groups.values()
+        if values
+    ]
+    if run_means:
+        summary.append(
+            {
+                "dataset": "ALL_DATASETS",
+                "mean_test_accuracy": sum(run_means) / len(run_means),
+                "std_test_accuracy": sample_std(run_means),
+            }
+        )
     return summary
 
 
@@ -384,21 +397,13 @@ def main():
     if args.dataset_stats:
         dataset_stats = summarize_by_dataset(rows)
         print()
-        print("Per-dataset mean/std/variance over matched runs:")
+        print("Test accuracy statistics (sample standard deviation):")
         print_table(
             dataset_stats,
             [
                 "dataset",
-                "runs",
-                "mean_test_macro_f1",
-                "std_test_macro_f1",
-                "var_test_macro_f1",
                 "mean_test_accuracy",
                 "std_test_accuracy",
-                "var_test_accuracy",
-                "mean_best_val_macro_f1",
-                "std_best_val_macro_f1",
-                "var_best_val_macro_f1",
             ],
         )
         if args.dataset_stats_csv:

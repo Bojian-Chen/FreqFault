@@ -7,18 +7,31 @@ base_config: ../../base_configs/base_timefreq_server.yaml
 
 base:
   stage: pretrain
+  data_normalize: none
   time_data_normalize: none
+  freq_fft_source_normalize: none
   freq_data_normalize: sample_minmax
   pretrain_method: contrastive
   augment_methods: []
-
+  freq_max_bins: 800
+  eval_batch_size: 64
+  early_stopping_patience: 5
 experiments:
-  - name: pretrain_time_only
-    overrides:
-      model_arch: time_only
-      augment_shift_ratio: 0.1
+#   - name: pretrain_time_only
+#     overrides:
+#       model_arch: time_only
+#       augment_shift_ratio: 0.1
 
-  - name: pretrain_freq_only
+  # - name: pretrain_freq_only
+  #   overrides:
+  #     model_arch: freq_only
+
+  - name: pretrain_freq_only_seed43
     overrides:
       model_arch: freq_only
-      augment_scale_std: 0.1
+      seed: 43
+  - name: pretrain_freq_only_seed44
+    overrides:
+      model_arch: freq_only
+      seed: 44
+

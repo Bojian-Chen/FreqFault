@@ -1,0 +1,7 @@
+# Run with:
+#   python main.py --config configs/experiments/single_runs/moment_default.yaml
+
+base_config: ../../base_configs/base_moment.yaml
+
+run_name: moment_pretrained_small_seed42
+seed: 42

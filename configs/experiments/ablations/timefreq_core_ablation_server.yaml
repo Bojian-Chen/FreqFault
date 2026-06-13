@@ -6,7 +6,7 @@
 #   configs/base_configs/base_timefreq_server.yaml
 #
 # The base method is:
-# - no data normalization
+# - no time/source normalization; per-sample min-max frequency normalization
 # - time MHA tokenizer
 # - global_fft
 # - harmonic PoPE
@@ -17,7 +17,9 @@ base_config: ../../base_configs/base_timefreq_server.yaml
 
 # Optional quick debug settings. Uncomment when checking the sweep mechanics.
 base:
+  data_normalize: none
   time_data_normalize: none
+  freq_fft_source_normalize: none
   freq_data_normalize: sample_minmax
   time_self_contrast_weight: 0.0
   freq_max_bins: 800
@@ -27,29 +29,47 @@ experiments:
   # - name: ab_base
   #   overrides: {}
 
-  - name: ab_no_freq_tail
+  - name: ab_no_freq_tail_seed43
     overrides:
       freq_tail_stats: false
-
-  - name: ab_no_harmonic_pope
+      seed: 43
+  - name: ab_no_freq_tail_seed44
+    overrides:
+      freq_tail_stats: false
+      seed: 44
+  - name: ab_no_harmonic_pope_seed43
     overrides:
       freq_position_encoding: additive_log_sincos
+      seed: 43
+  - name: ab_no_harmonic_pope_seed44
+    overrides:
+      freq_position_encoding: additive_log_sincos
+      seed: 44
 
-  - name: ab_no_freq_position
+  - name: ab_no_freq_position_seed43
     overrides:
       freq_position_encoding: none
-
+      seed: 43
+  - name: ab_no_freq_position_seed44
+    overrides:
+      freq_position_encoding: none
+      seed: 44
   # Keep one FFT bin per token, but use ordinary token indices 1..800
   # instead of physical log-frequency coordinates or harmonic PoPE.
-  - name: ab_sequence_freq_position
+  - name: ab_sequence_freq_position_seed43
     overrides:
       freq_tokenizer: global_fft
       freq_position_encoding: sequence_sincos
-
+      seed: 43
+  - name: ab_sequence_freq_position_seed44
+    overrides:
+      freq_tokenizer: global_fft
+      freq_position_encoding: sequence_sincos
+      seed: 44
   # Group the 800 non-DC bins into fixed 64-bin magnitude patches, then add
   # ordinary patch indices 1..13. Disable the tokenizer's log-frequency input
   # channel so this ablation contains no physical-frequency position feature.
-  - name: ab_fft_patch_sequence_position
+  - name: ab_fft_patch_sequence_position_seed43
     overrides:
       freq_tokenizer: fft_patch_conv
       freq_patch_size: 64
@@ -57,15 +77,28 @@ experiments:
       freq_patch_include_log_position: false
       freq_position_encoding: sequence_sincos
       freq_tail_stats: false
-
+      seed: 43
+  - name: ab_fft_patch_sequence_position_seed44
+    overrides:
+      freq_tokenizer: fft_patch_conv
+      freq_patch_size: 64
+      freq_patch_projection: linear
+      freq_patch_include_log_position: false
+      freq_position_encoding: sequence_sincos
+      freq_tail_stats: false
+      seed: 44
   # - name: ab_no_time_self_contrast
   #   overrides:
   #     time_self_contrast_weight: 0.0
 
-  - name: ab_no_freq_self_contrast
+  - name: ab_no_freq_self_contrast_seed43
     overrides:
       freq_self_contrast_weight: 0.0
-
+      seed: 43
+  - name: ab_no_freq_self_contrast_seed44
+    overrides:
+      freq_self_contrast_weight: 0.0
+      seed: 44
   # - name: ab_no_branch_self_contrast
   #   overrides:
   #     time_self_contrast_weight: 0.0

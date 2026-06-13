@@ -1,0 +1,10 @@
+# Run with:
+#   python main.py --config configs/experiments/single_runs/moment_base.yaml
+
+base_config: ../../base_configs/base_moment.yaml
+
+model_size: base
+finetune_batch_size: 8
+eval_batch_size: 16
+run_name: moment_pretrained_base_seed42
+seed: 42

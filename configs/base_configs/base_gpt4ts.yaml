@@ -1,0 +1,87 @@
+# Official-style GPT4TS classification baseline with pretrained GPT-2.
+# Native sample lengths are preserved; patching keeps every dataset below
+# GPT-2's 1024-token positional limit.
+
+stage: finetune
+model_arch: GPT4TS
+model_size: base
+
+pretrain_data_dir: /home/xyc3090/data1/PHMFD-data-prepocessing/Process_data/
+finetune_data_dir: /home/xyc3090/data1/PHMFD-data-prepocessing/Process_data/
+pretrain_data_ids: []
+finetune_data_ids:
+  - PU
+  - SEU_Bearing
+  - SEU_Gear
+  - WT
+  - MCC5-THU-Motor
+  - SDUST_Gear
+  - SDUST_Bearing
+
+input_length_mode: preserve
+input_target_len: 0
+data_normalize: train_zscore
+time_data_normalize: train_zscore
+freq_fft_source_normalize: none
+freq_data_normalize: none
+augment_methods: []
+
+gpt4ts_hf_model: gpt2
+gpt4ts_patch_size: 64
+gpt4ts_stride: 64
+gpt4ts_layers: 6
+gpt4ts_local_files_only: false
+dropout: 0.1
+window_seconds: 0.1
+
+# Shared parser values; framework pretraining is not run for GPT4TS.
+pretrain_method: contrastive
+contrastive_projection_dim: 16
+contrastive_temperature: 0.07
+contrastive_diff_sr_negatives: false
+
+pretrain_train_subset_ratio: 1.0
+pretrain_val_subset_ratio: 1.0
+finetune_val_subset_ratio: 0.5
+finetune_test_subset_ratio: 1.0
+
+pretrain_batch_size: 32
+finetune_batch_size: 32
+eval_batch_size: 64
+pretrain_epochs: 0
+finetune_epochs: 200
+
+finetune_method: train
+finetune_shot: 0
+finetune_lr: 0.0005
+finetune_backbone_lr_scale: 1.0
+finetune_weight_decay: 0.0
+lr: 0.0005
+weight_decay: 0.0
+lr_scheduler: cosine_warmup
+warmup_ratio: 0.1
+gradient_clip_val: 1.0
+early_stopping_patience: 20
+train_acc_patience_before_val: 5
+
+num_workers: 4
+parquet_num_workers: 2
+parquet_cache_row_groups: 2
+
+seed: 42
+device: auto
+precision: fp32
+devices: ""
+master_addr: 127.0.0.1
+master_port: 29500
+limit_train_batches: 0
+limit_val_batches: 0
+limit_test_batches: 0
+pretrained_path: ""
+pretrained_run: ""
+pretrained_checkpoint: best
+run_name: ""
+output_dir: log
+save_logs: true
+fixed_run_name: true
+finetune_dataset_subdirs: true

@@ -10,7 +10,9 @@ base_config: ../../base_configs/base_timefreq_server.yaml
 base:
   # Keep this sweep manageable for trial runs. Override from CLI if needed:
   #   python main.py --sweep_config configs/experiments/sweeps/timefreq_sweep.yaml --pretrain_epochs 5
+  data_normalize: none
   time_data_normalize: none
+  freq_fft_source_normalize: none
   freq_data_normalize: sample_minmax
   time_self_contrast_weight: 0.0
   # time_frequency_embed_dim: 96

@@ -36,7 +36,7 @@ finetune_data_ids:
 data_normalize: none
 time_data_normalize: none
 freq_fft_source_normalize: none
-freq_data_normalize: none
+freq_data_normalize: sample_minmax
 augment_methods: []
 augment_jitter_std: 0.1
 augment_scale_std: 0.1

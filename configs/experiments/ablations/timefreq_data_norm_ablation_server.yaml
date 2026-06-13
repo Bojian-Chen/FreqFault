@@ -6,13 +6,19 @@
 
 base_config: ../../base_configs/base_timefreq_server.yaml
 
-# base:
-#   # Keep this ablation manageable for trial runs. Override from CLI if needed:
-#   #   python main.py --sweep_config configs/experiments/ablations/timefreq_data_norm_ablation_server.yaml --pretrain_epochs 5
-#   pretrain_epochs: 3
-#   finetune_epochs: 80
-#   pretrain_train_subset_ratio: 0.1
-#   pretrain_val_subset_ratio: 0.1
+base:
+  # Preserve the original no-normalization baseline for this dedicated
+  # normalization ablation, independently of base_timefreq_server.yaml.
+  data_normalize: none
+  time_data_normalize: none
+  freq_fft_source_normalize: none
+  freq_data_normalize: none
+  # Keep this ablation manageable for trial runs. Override from CLI if needed:
+  #   python main.py --sweep_config configs/experiments/ablations/timefreq_data_norm_ablation_server.yaml --pretrain_epochs 5
+  # pretrain_epochs: 3
+  # finetune_epochs: 80
+  # pretrain_train_subset_ratio: 0.1
+  # pretrain_val_subset_ratio: 0.1
 
 experiments:
 

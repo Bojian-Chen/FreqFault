@@ -12,7 +12,9 @@ base_config: ../../base_configs/base_timefreq_server.yaml
 # below keep them cheaper than final ablations. Increase/remove these values
 # once the candidate range is narrowed.
 base:
+  data_normalize: none
   time_data_normalize: none
+  freq_fft_source_normalize: none
   freq_data_normalize: sample_minmax
   time_self_contrast_weight: 0.0
   stage: pretrain

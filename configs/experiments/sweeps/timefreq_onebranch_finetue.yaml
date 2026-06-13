@@ -7,7 +7,9 @@ base_config: ../../base_configs/base_timefreq_server.yaml
 
 base:
   stage: finetune
+  data_normalize: none
   time_data_normalize: none
+  freq_fft_source_normalize: none
   freq_data_normalize: sample_minmax
   augment_methods: []
   model_arch: freq_only

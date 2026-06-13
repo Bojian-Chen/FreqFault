@@ -1,0 +1,7 @@
+# Run with:
+#   python main.py --config configs/experiments/single_runs/gpt4ts_default.yaml
+
+base_config: ../../base_configs/base_gpt4ts.yaml
+
+run_name: gpt4ts_pretrained_gpt2_seed42
+seed: 42
