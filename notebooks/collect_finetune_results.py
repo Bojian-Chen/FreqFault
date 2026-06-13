@@ -39,6 +39,22 @@ ARG_KEYS = [
     "freq_self_contrast_weight",
 ]
 
+DATASET_STATS_ORDER = [
+    "PU",
+    "SEU_Bearing",
+    "SEU_Gear",
+    "SDUST_Bearing",
+    "SDUST_Gear",
+    "WT",
+    "MCC5",
+    "ALL_datasets",
+]
+
+DATASET_STATS_ALIASES = {
+    "MCC5-THU-Motor": "MCC5",
+    "ALL_DATASETS": "ALL_datasets",
+}
+
 
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -76,6 +92,8 @@ def parse_args():
     )
     parser.add_argument(
         "--dataset_stats",
+        "--datasets_stats",
+        dest="dataset_stats",
         action="store_true",
         help=(
             "Print only test-accuracy mean/sample-standard-deviation for each dataset "
@@ -276,9 +294,13 @@ def summarize(rows):
 
 
 def summarize_by_dataset(rows):
+    selected_datasets = set(DATASET_STATS_ORDER[:-1])
     grouped = {}
     for row in rows:
-        grouped.setdefault(row["dataset"], []).append(row)
+        dataset = DATASET_STATS_ALIASES.get(row["dataset"], row["dataset"])
+        if dataset not in selected_datasets:
+            continue
+        grouped.setdefault(dataset, []).append(row)
 
     summary = []
     for dataset, dataset_rows in grouped.items():
@@ -292,11 +314,12 @@ def summarize_by_dataset(rows):
                 "std_test_accuracy": sample_std(test_acc),
             }
         )
-    summary.sort(key=lambda row: row["dataset"])
-
     run_groups = {}
     for row in rows:
         if row["test_accuracy"] == "":
+            continue
+        dataset = DATASET_STATS_ALIASES.get(row["dataset"], row["dataset"])
+        if dataset not in selected_datasets:
             continue
         run_key = row.get("run_dir", row["run_name"])
         run_groups.setdefault(run_key, []).append(
@@ -310,12 +333,47 @@ def summarize_by_dataset(rows):
     if run_means:
         summary.append(
             {
-                "dataset": "ALL_DATASETS",
+                "dataset": "ALL_datasets",
                 "mean_test_accuracy": sum(run_means) / len(run_means),
                 "std_test_accuracy": sample_std(run_means),
             }
         )
+    order = {
+        dataset: index
+        for index, dataset in enumerate(DATASET_STATS_ORDER)
+    }
+    summary.sort(
+        key=lambda row: (
+            order.get(row["dataset"], len(order)),
+            row["dataset"],
+        )
+    )
     return summary
+
+
+def format_dataset_stats_latex(rows):
+    by_dataset = {row["dataset"]: row for row in rows}
+    cells = []
+    for dataset in DATASET_STATS_ORDER:
+        row = by_dataset.get(dataset)
+        if row is None:
+            cells.append("N/A")
+            continue
+        mean_accuracy = row["mean_test_accuracy"]
+        std_accuracy = row["std_test_accuracy"]
+        if mean_accuracy == "":
+            cells.append("N/A")
+            continue
+        std_text = (
+            "%.2f" % (100.0 * std_accuracy)
+            if std_accuracy != ""
+            else "N/A"
+        )
+        cells.append(
+            "%.2f $\\pm$ %s"
+            % (100.0 * mean_accuracy, std_text)
+        )
+    return "& " + " & ".join(cells)
 
 
 def format_value(value):
@@ -406,6 +464,9 @@ def main():
                 "std_test_accuracy",
             ],
         )
+        print()
+        print("LaTeX row (percentage, mean $\\pm$ std):")
+        print(format_dataset_stats_latex(dataset_stats))
         if args.dataset_stats_csv:
             write_csv(args.dataset_stats_csv, dataset_stats)
             print()

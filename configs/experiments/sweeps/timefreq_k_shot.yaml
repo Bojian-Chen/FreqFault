@@ -1,5 +1,4 @@
-# Time-only K-shot fine-tuning sweep.
-# Run with random initialization:
+
 #   python main.py  --sweep_config configs/experiments/sweeps/timefreq_k_shot.yaml
 #
 
@@ -15,73 +14,100 @@ base:
   augment_methods: []
   pretrained_run: ""
   pretrained_checkpoint: best
-
+  eval_batch_size: 64
 experiments:
-  - name: timefreq_default_small_1shot_seed42
+
+  - name: timefreq_default_5shot_seed42
     overrides: 
       seed: 42
-      finetune_shot: 1
-      pretrained_path: "log/timefreq/timefreq_default/pretrain/best_pretrain.pt"
+      finetune_shot: 5
+      pretrained_path: log/timefreq/timefreq_seed42_800bins/pretrain/best_pretrain.pt
+
+  - name: timefreq_default_10shot_seed42
+    overrides: 
+      seed: 42
+      finetune_shot: 10
+      pretrained_path: log/timefreq/timefreq_seed42_800bins/pretrain/best_pretrain.pt
+
+
+  - name: timefreq_default_5shot_seed43
+    overrides:
+      seed: 43
+      finetune_shot: 5
+      pretrained_path: log/timefreq/timefreq_seed43_800bins/pretrain/best_pretrain.pt
+
+  - name: timefreq_default_10shot_seed43
+    overrides:
+      seed: 43
+      finetune_shot: 10
+      pretrained_path: log/timefreq/timefreq_seed43_800bins/pretrain/best_pretrain.pt
+
+
+  - name: timefreq_default_5shot_seed44
+    overrides:
+      seed: 44
+      finetune_shot: 5
+      pretrained_path: log/timefreq/timefreq_seed44_800bins/pretrain/best_pretrain.pt
+
+  - name: timefreq_default_10shot_seed44
+    overrides:
+      seed: 44
+      finetune_shot: 10
+      pretrained_path: log/timefreq/timefreq_seed44_800bins/pretrain/best_pretrain.pt
+
+
 
   - name: timefreq_default_small_5shot_seed42
     overrides: 
       seed: 42
       finetune_shot: 5
-      pretrained_path: "log/timefreq/timefreq_default/pretrain/best_pretrain.pt"
+      time_frequency_embed_dim: 96
+      time_frequency_heads: 3
+      pretrained_path: log/timefreq/timefreq_small_seed42_800bins/pretrain/best_pretrain.pt
 
   - name: timefreq_default_small_10shot_seed42
     overrides: 
       seed: 42
       finetune_shot: 10
-      pretrained_path: "log/timefreq/timefreq_default/pretrain/best_pretrain.pt"
+      time_frequency_embed_dim: 96
+      time_frequency_heads: 3
+      pretrained_path: log/timefreq/timefreq_small_seed42_800bins/pretrain/best_pretrain.pt
 
-  - name: timefreq_default_small_1shot_seed43
-    overrides:
-      seed: 43
-      finetune_shot: 1
-      pretrained_path: "log/timefreq/timefreq_default-6b078855/pretrain/best_pretrain.pt"
 
   - name: timefreq_default_small_5shot_seed43
     overrides:
       seed: 43
       finetune_shot: 5
-      pretrained_path: "log/timefreq/timefreq_default-6b078855/pretrain/best_pretrain.pt"
+      time_frequency_embed_dim: 96
+      time_frequency_heads: 3
+      pretrained_path: log/timefreq/timefreq_small_seed43_800bins/pretrain/best_pretrain.pt
 
   - name: timefreq_default_small_10shot_seed43
     overrides:
       seed: 43
       finetune_shot: 10
-      pretrained_path: "log/timefreq/timefreq_default-6b078855/pretrain/best_pretrain.pt"
+      time_frequency_embed_dim: 96
+      time_frequency_heads: 3
+      pretrained_path: log/timefreq/timefreq_small_seed43_800bins/pretrain/best_pretrain.pt
 
-  - name: timefreq_default_small_1shot_seed44
-    overrides:
-      seed: 44
-      finetune_shot: 1
-      pretrained_path: "log/timefreq/timefreq_default-46ac1766/pretrain/best_pretrain.pt"
 
   - name: timefreq_default_small_5shot_seed44
     overrides:
       seed: 44
       finetune_shot: 5
-      pretrained_path: "log/timefreq/timefreq_default-46ac1766/pretrain/best_pretrain.pt"
+      time_frequency_embed_dim: 96
+      time_frequency_heads: 3
+      pretrained_path: log/timefreq/timefreq_small_seed44_800bins/pretrain/best_pretrain.pt
 
   - name: timefreq_default_small_10shot_seed44
     overrides:
       seed: 44
       finetune_shot: 10
-      pretrained_path: "log/timefreq/timefreq_default-46ac1766/pretrain/best_pretrain.pt"
+      time_frequency_embed_dim: 96
+      time_frequency_heads: 3
+      pretrained_path: log/timefreq/timefreq_small_seed44_800bins/pretrain/best_pretrain.pt
 
 
-
-
-
-  - name: timefreq_default_tiny_1shot_seed42
-    overrides: 
-      seed: 42
-      finetune_shot: 1
-      time_frequency_embed_dim: 64
-      time_frequency_heads: 2
-      pretrained_path: "log/timefreq/timefreq_tiny_seed42-c5a8298f/pretrain/best_pretrain.pt"
 
   - name: timefreq_default_tiny_5shot_seed42
     overrides: 
@@ -89,7 +115,7 @@ experiments:
       finetune_shot: 5
       time_frequency_embed_dim: 64
       time_frequency_heads: 2
-      pretrained_path: "log/timefreq/timefreq_tiny_seed42-c5a8298f/pretrain/best_pretrain.pt"
+      pretrained_path: log/timefreq/timefreq_tiny_seed42_800bins/pretrain/best_pretrain.pt
 
   - name: timefreq_default_tiny_10shot_seed42
     overrides: 
@@ -97,15 +123,8 @@ experiments:
       finetune_shot: 10
       time_frequency_embed_dim: 64
       time_frequency_heads: 2
-      pretrained_path: "log/timefreq/timefreq_tiny_seed42-c5a8298f/pretrain/best_pretrain.pt"
+      pretrained_path: log/timefreq/timefreq_tiny_seed42_800bins/pretrain/best_pretrain.pt
 
-  - name: timefreq_default_tiny_1shot_seed43
-    overrides:
-      seed: 43
-      finetune_shot: 1
-      time_frequency_embed_dim: 64
-      time_frequency_heads: 2
-      pretrained_path: "log/timefreq/timefreq_tiny_seed43-cab814d6/pretrain/best_pretrain.pt"
 
   - name: timefreq_default_tiny_5shot_seed43
     overrides:
@@ -113,7 +132,7 @@ experiments:
       finetune_shot: 5
       time_frequency_embed_dim: 64
       time_frequency_heads: 2
-      pretrained_path: "log/timefreq/timefreq_tiny_seed43-cab814d6/pretrain/best_pretrain.pt"
+      pretrained_path: log/timefreq/timefreq_tiny_seed43_800bins/pretrain/best_pretrain.pt
 
   - name: timefreq_default_tiny_10shot_seed43
     overrides:
@@ -121,15 +140,9 @@ experiments:
       finetune_shot: 10
       time_frequency_embed_dim: 64
       time_frequency_heads: 2
-      pretrained_path: "log/timefreq/timefreq_tiny_seed43-cab814d6/pretrain/best_pretrain.pt"
+      pretrained_path: log/timefreq/timefreq_tiny_seed43_800bins/pretrain/best_pretrain.pt
 
-  - name: timefreq_default_tiny_1shot_seed44
-    overrides:
-      seed: 44
-      finetune_shot: 1
-      time_frequency_embed_dim: 64
-      time_frequency_heads: 2
-      pretrained_path: "log/timefreq/timefreq_tiny_seed44-227c4e4c/pretrain/best_pretrain.pt"
+
 
   - name: timefreq_default_tiny_5shot_seed44
     overrides:
@@ -137,7 +150,7 @@ experiments:
       finetune_shot: 5
       time_frequency_embed_dim: 64
       time_frequency_heads: 2
-      pretrained_path: "log/timefreq/timefreq_tiny_seed44-227c4e4c/pretrain/best_pretrain.pt"
+      pretrained_path: log/timefreq/timefreq_tiny_seed44_800bins/pretrain/best_pretrain.pt
 
   - name: timefreq_default_tiny_10shot_seed44
     overrides:
@@ -145,4 +158,4 @@ experiments:
       finetune_shot: 10
       time_frequency_embed_dim: 64
       time_frequency_heads: 2
-      pretrained_path: "log/timefreq/timefreq_tiny_seed44-227c4e4c/pretrain/best_pretrain.pt"
+      pretrained_path: log/timefreq/timefreq_tiny_seed44_800bins/pretrain/best_pretrain.pt
