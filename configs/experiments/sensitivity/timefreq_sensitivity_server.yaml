@@ -17,48 +17,81 @@ base:
   freq_fft_source_normalize: none
   freq_data_normalize: sample_minmax
   time_self_contrast_weight: 0.0
-  stage: pretrain
+  stage: all
+  model_arch: timefreq
+  eval_batch_size: 64
 experiments:
 
   # Number of non-DC FFT bins kept as transformer tokens.
-  # - name: sens_freq_bins_400
+  # - name: sens_freq_bins_400_seed43
   #   overrides:
   #     freq_max_bins: 400
+  #     seed: 43
 
-  # - name: sens_freq_bins_500
+  # - name: sens_freq_bins_500_seed43
   #   overrides:
   #     freq_max_bins: 500
+  #     seed: 43
 
-  # - name: sens_freq_bins_600
+  # - name: sens_freq_bins_600_seed43
   #   overrides:
   #     freq_max_bins: 600
+  #     seed: 43
 
-  # - name: sens_freq_bins_650
-  #   overrides:
-  #     freq_max_bins: 650
-
-  # - name: sens_freq_bins_700
+  # - name: sens_freq_bins_700_seed43
   #   overrides:
   #     freq_max_bins: 700
-  #     pretrain_batch_size: 128
+  #     seed: 43
 
-  # - name: sens_freq_bins_800
+  # - name: sens_freq_bins_800_seed43
   #   overrides:
   #     freq_max_bins: 800
-  #     pretrain_batch_size: 128
+  #     seed: 43
 
+  - name: sens_freq_bins_900_seed43
+    overrides:
+      freq_max_bins: 900
+      seed: 43
+      pretrain_batch_size: 64
+
+  # - name: sens_freq_bins_400_seed44
+  #   overrides:
+  #     freq_max_bins: 400
+  #     seed: 44
+
+  # - name: sens_freq_bins_500_seed44
+  #   overrides:
+  #     freq_max_bins: 500
+  #     seed: 44
+
+  # - name: sens_freq_bins_600_seed44
+  #   overrides:
+  #     freq_max_bins: 600
+  #     seed: 44
+
+  # - name: sens_freq_bins_700_seed44
+  #   overrides:
+  #     freq_max_bins: 700
+  #     seed: 44
+
+  # - name: sens_freq_bins_800_seed44
+  #   overrides:
+  #     freq_max_bins: 800
+  #     seed: 44
+
+  - name: sens_freq_bins_900_seed44
+    overrides:
+      freq_max_bins: 900
+      seed: 44
+      pretrain_batch_size: 64
+      
   # - name: sens_freq_bins_900
   #   overrides:
   #     freq_max_bins: 900
-  #     pretrain_batch_size: 128
-
-  - name: sens_freq_bins_900
-    overrides:
-      freq_max_bins: 900
-      pretrained_path: log/timefreq/sens_freq_bins_900/pretrain/best_pretrain.pt
-      eval_batch_size: 64
-      stage: finetune
-      model_arch: freq_only
+  #     pretrained_path: log/timefreq/sens_freq_bins_900/pretrain/best_pretrain.pt
+  #     eval_batch_size: 64
+  #     stage: finetune
+  #     model_arch: freq_only
 
   # - name: sens_freq_bins_1000
   #   overrides:

@@ -696,6 +696,28 @@ slice back to each rank's true local N
 `[N1, P]`。NCCL collective 要求同一次 gather 的 tensor shape 一致，所以实现中先按
 第一维 padding 到各 rank 最大 `N`，gather 后再裁掉 padding。
 
+### 6.8 预训练 loss 记录
+
+启用 `save_logs` 后，`trainer/pretraining_trainer.py` 会在
+`<run_dir>/pretrain/` 自动写入：
+
+```text
+batch_loss.csv
+  global_step, epoch, batch, loss, learning_rate
+
+epoch_loss.csv
+  epoch, end_global_step, train_loss, val_loss
+
+pretrain_loss_curve.png
+  每个训练 step 的原始 loss
+  训练 loss 的滚动均值
+  每个 epoch 结束位置的 train/validation loss
+```
+
+`batch_loss.csv` 在 optimizer step 完成后立即追加。`epoch_loss.csv` 和 PNG
+在每次 validation 完成后刷新。DDP 下所有 rank 都参与 batch loss 的均值归约，
+只有 rank 0 写文件，避免多进程重复记录。
+
 ## 7. 微调输出
 
 `time_only` 和 `freq_only` 是单分支分类头：

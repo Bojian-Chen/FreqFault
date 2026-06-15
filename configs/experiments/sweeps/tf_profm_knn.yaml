@@ -13,19 +13,45 @@ base:
   knn_neighbors: 5
   pretrained_run: ""
   pretrained_checkpoint: best
+  knn_reference_split: train
 
 experiments:
-  - name: tf_profm_knn_small_seed42
-    overrides:
-      seed: 42
-      pretrained_path: log/TF-ProFM/tf_profm_default-2c740181/pretrain/best_pretrain.pt
+  # - name: tf_profm_knn_small_seed42
+  #   overrides:
+  #     seed: 42
+  #     pretrained_path: log/TF-ProFM/tf_profm_default-2c740181/pretrain/best_pretrain.pt
 
-  - name: tf_profm_knn_small_seed43
+  # - name: tf_profm_knn_small_seed43
+  #   overrides:
+  #     seed: 43
+  #     pretrained_path: log/TF-ProFM/tf_profm_default-6f421537/pretrain/best_pretrain.pt
+
+  # - name: tf_profm_knn_small_seed44
+  #   overrides:
+  #     seed: 44
+  #     pretrained_path: log/TF-ProFM/tf_profm_default-4f35c45b/pretrain/best_pretrain.pt
+
+  - name: tf_profm_default_knn_5shot_small_seed42
+    overrides: 
+      seed: 42
+      model_size: small
+      finetune_shot: 5
+      knn_neighbors: 3
+      pretrained_path: "log/TF-ProFM/tf_profm_default-2c740181/pretrain/best_pretrain.pt"
+
+
+  - name: tf_profm_default_knn_5shot_small_seed43
     overrides:
       seed: 43
-      pretrained_path: log/TF-ProFM/tf_profm_default-6f421537/pretrain/best_pretrain.pt
+      model_size: small
+      finetune_shot: 5
+      knn_neighbors: 3
+      pretrained_path: "log/TF-ProFM/tf_profm_default-6f421537/pretrain/best_pretrain.pt"
 
-  - name: tf_profm_knn_small_seed44
+  - name: tf_profm_default_knn_5shot_small_seed44
     overrides:
       seed: 44
-      pretrained_path: log/TF-ProFM/tf_profm_default-4f35c45b/pretrain/best_pretrain.pt
+      model_size: small
+      finetune_shot: 5
+      knn_neighbors: 3
+      pretrained_path: "log/TF-ProFM/tf_profm_default-4f35c45b/pretrain/best_pretrain.pt"

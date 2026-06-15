@@ -9,75 +9,110 @@
 base_config: ../../base_configs/base_unifault.yaml
 
 base:
+  # stage: finetune
+  # pretrained_run: ""
+  # pretrained_checkpoint: best
   stage: finetune
+  model_arch: unifault
+  model_size: tiny
+  finetune_method: knn
+  knn_neighbors: 5
+  knn_reference_split: train
+  finetune_shot: 5
   pretrained_run: ""
   pretrained_checkpoint: best
-
 experiments:
-  - name: unifault_default_tiny_1shot_seed42
-    overrides: 
-      seed: 42
-      model_size: tiny
-      finetune_shot: 1
-      pretrained_path: "log/unifault/unifault_default_tiny_seed42-93037bea/pretrain/best_pretrain.pt"
+  # - name: unifault_default_tiny_1shot_seed42
+  #   overrides: 
+  #     seed: 42
+  #     model_size: tiny
+  #     finetune_shot: 1
+  #     pretrained_path: "log/unifault/unifault_default_tiny_seed42-93037bea/pretrain/best_pretrain.pt"
 
-  - name: unifault_default_tiny_1shot_seed43
-    overrides:
-      seed: 43
-      model_size: tiny
-      finetune_shot: 1
-      pretrained_path: "log/unifault/unifault_default_tiny_seed43-ce44969b/pretrain/best_pretrain.pt"
+  # - name: unifault_default_tiny_1shot_seed43
+  #   overrides:
+  #     seed: 43
+  #     model_size: tiny
+  #     finetune_shot: 1
+  #     pretrained_path: "log/unifault/unifault_default_tiny_seed43-ce44969b/pretrain/best_pretrain.pt"
 
-  - name: unifault_default_tiny_1shot_seed44
-    overrides:
-      seed: 44
-      model_size: tiny
-      finetune_shot: 1
-      pretrained_path: "log/unifault/unifault_default_tiny_seed44-dcda3f98/pretrain/best_pretrain.pt"
+  # - name: unifault_default_tiny_1shot_seed44
+  #   overrides:
+  #     seed: 44
+  #     model_size: tiny
+  #     finetune_shot: 1
+  #     pretrained_path: "log/unifault/unifault_default_tiny_seed44-dcda3f98/pretrain/best_pretrain.pt"
 
-  - name: unifault_default_tiny_5shot_seed42
+  - name: unifault_knn_5shot_tiny_seed42
     overrides: 
       seed: 42
       model_size: tiny
       finetune_shot: 5
+      knn_neighbors: 3
       pretrained_path: "log/unifault/unifault_default_tiny_seed42-93037bea/pretrain/best_pretrain.pt"
 
 
-  - name: unifault_default_tiny_5shot_seed43
+  - name: unifault_knn_5shot_tiny_seed43
     overrides:
       seed: 43
       model_size: tiny
       finetune_shot: 5
+      knn_neighbors: 3
       pretrained_path: "log/unifault/unifault_default_tiny_seed43-ce44969b/pretrain/best_pretrain.pt"
 
-  - name: unifault_default_tiny_5shot_seed44
+  - name: unifault_knn_5shot_tiny_seed44
     overrides:
       seed: 44
       model_size: tiny
       finetune_shot: 5
+      knn_neighbors: 3
       pretrained_path: "log/unifault/unifault_default_tiny_seed44-dcda3f98/pretrain/best_pretrain.pt"
 
-  - name: unifault_default_tiny_10shot_seed42
+  - name: unifault_knn_5shot_small_seed42
     overrides: 
       seed: 42
-      model_size: tiny
-      finetune_shot: 10
-      pretrained_path: "log/unifault/unifault_default_tiny_seed42-93037bea/pretrain/best_pretrain.pt"
+      model_size: small
+      finetune_shot: 5
+      knn_neighbors: 3
+      pretrained_path: "log/unifault/unifault_default_seed42-9515bd26/pretrain/best_pretrain.pt"
 
 
-  - name: unifault_default_tiny_10shot_seed43
+  - name: unifault_knn_5shot_small_seed43
     overrides:
       seed: 43
-      model_size: tiny
-      finetune_shot: 10
-      pretrained_path: "log/unifault/unifault_default_tiny_seed43-ce44969b/pretrain/best_pretrain.pt"
+      model_size: small
+      finetune_shot: 5
+      knn_neighbors: 3
+      pretrained_path: "log/unifault/unifault_default_seed43-e054efc2/pretrain/best_pretrain.pt"
 
-  - name: unifault_default_tiny_10shot_seed44
+  - name: unifault_knn_5shot_small_seed44
     overrides:
       seed: 44
-      model_size: tiny
-      finetune_shot: 10
-      pretrained_path: "log/unifault/unifault_default_tiny_seed44-dcda3f98/pretrain/best_pretrain.pt"
+      model_size: small
+      finetune_shot: 5
+      knn_neighbors: 3
+      pretrained_path: "log/unifault/unifault_default_seed44-29ba4a4a/pretrain/best_pretrain.pt"
+  # - name: unifault_default_tiny_10shot_seed42
+  #   overrides: 
+  #     seed: 42
+  #     model_size: tiny
+  #     finetune_shot: 10
+  #     pretrained_path: "log/unifault/unifault_default_tiny_seed42-93037bea/pretrain/best_pretrain.pt"
+
+
+  # - name: unifault_default_tiny_10shot_seed43
+  #   overrides:
+  #     seed: 43
+  #     model_size: tiny
+  #     finetune_shot: 10
+  #     pretrained_path: "log/unifault/unifault_default_tiny_seed43-ce44969b/pretrain/best_pretrain.pt"
+
+  # - name: unifault_default_tiny_10shot_seed44
+  #   overrides:
+  #     seed: 44
+  #     model_size: tiny
+  #     finetune_shot: 10
+  #     pretrained_path: "log/unifault/unifault_default_tiny_seed44-dcda3f98/pretrain/best_pretrain.pt"
 
 
 

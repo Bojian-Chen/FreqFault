@@ -1,0 +1,75 @@
+# HSE KNN evaluation using train_1p, train_5shot, or train_10shot
+# as the reference set and test as the query set.
+# Run with:
+#   python main.py --sweep_config configs/experiments/sweeps/hse_knn_k_shot.yaml
+
+base_config: ../../base_configs/base_hse.yaml
+
+base:
+  stage: finetune
+  model_arch: HSE
+  model_size: tiny
+  finetune_method: knn
+  knn_neighbors: 5
+  knn_reference_split: train
+  knn_feature_space: backbone
+  pretrained_run: ""
+  pretrained_checkpoint: best
+
+experiments:
+  # - name: hse_knn_1p_tiny_seed42
+  #   overrides:
+  #     seed: 42
+  #     finetune_shot: 0
+  #     pretrained_path: log/HSE/hse_tiny_pretrain_finetune_seed42/pretrain/best_pretrain.pt
+
+  - name: hse_knn_5shot_tiny_seed42
+    overrides:
+      seed: 42
+      finetune_shot: 5
+      knn_neighbors: 3
+      pretrained_path: log/HSE/hse_tiny_pretrain_finetune_seed42/pretrain/best_pretrain.pt
+
+  # - name: hse_knn_10shot_tiny_seed42
+  #   overrides:
+  #     seed: 42
+  #     finetune_shot: 10
+  #     pretrained_path: log/HSE/hse_tiny_pretrain_finetune_seed42/pretrain/best_pretrain.pt
+
+  # - name: hse_knn_1p_tiny_seed43
+  #   overrides:
+  #     seed: 43
+  #     finetune_shot: 0
+  #     pretrained_path: log/HSE/hse_tiny_pretrain_finetune_seed43/pretrain/best_pretrain.pt
+
+  - name: hse_knn_5shot_tiny_seed43
+    overrides:
+      seed: 43
+      finetune_shot: 5
+      knn_neighbors: 3
+      pretrained_path: log/HSE/hse_tiny_pretrain_finetune_seed43/pretrain/best_pretrain.pt
+
+  # - name: hse_knn_10shot_tiny_seed43
+  #   overrides:
+  #     seed: 43
+  #     finetune_shot: 10
+  #     pretrained_path: log/HSE/hse_tiny_pretrain_finetune_seed43/pretrain/best_pretrain.pt
+
+  # - name: hse_knn_1p_tiny_seed44
+  #   overrides:
+  #     seed: 44
+  #     finetune_shot: 0
+  #     pretrained_path: log/HSE/hse_tiny_pretrain_finetune_seed44/pretrain/best_pretrain.pt
+
+  - name: hse_knn_5shot_tiny_seed44
+    overrides:
+      seed: 44
+      finetune_shot: 5
+      knn_neighbors: 3
+      pretrained_path: log/HSE/hse_tiny_pretrain_finetune_seed44/pretrain/best_pretrain.pt
+
+  # - name: hse_knn_10shot_tiny_seed44
+  #   overrides:
+  #     seed: 44
+  #     finetune_shot: 10
+  #     pretrained_path: log/HSE/hse_tiny_pretrain_finetune_seed44/pretrain/best_pretrain.pt

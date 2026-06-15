@@ -14,70 +14,50 @@ base:
   pretrained_checkpoint: best
 
 experiments:
-  - name: tf_profm_default_small_1shot_seed42
-    overrides: 
-      seed: 42
-      model_size: small
-      finetune_shot: 1
-      pretrained_path: "log/TF-ProFM/tf_profm_default-2c740181/pretrain/best_pretrain.pt"
+  # - name: tf_profm_default_small_1shot_seed42
+  #   overrides: 
+  #     seed: 42
+  #     model_size: small
+  #     finetune_shot: 1
+  #     pretrained_path: "log/TF-ProFM/tf_profm_default-2c740181/pretrain/best_pretrain.pt"
 
-  - name: tf_profm_default_small_1shot_seed43
-    overrides:
-      seed: 43
-      model_size: small
-      finetune_shot: 1
-      pretrained_path: "log/TF-ProFM/tf_profm_default-6f421537/pretrain/best_pretrain.pt"
+  # - name: tf_profm_default_small_1shot_seed43
+  #   overrides:
+  #     seed: 43
+  #     model_size: small
+  #     finetune_shot: 1
+  #     pretrained_path: "log/TF-ProFM/tf_profm_default-6f421537/pretrain/best_pretrain.pt"
 
-  - name: tf_profm_default_small_1shot_seed44
-    overrides:
-      seed: 44
-      model_size: small
-      finetune_shot: 1
-      pretrained_path: "log/TF-ProFM/tf_profm_default-4f35c45b/pretrain/best_pretrain.pt"
-
-  - name: tf_profm_default_small_5shot_seed42
-    overrides: 
-      seed: 42
-      model_size: small
-      finetune_shot: 5
-      pretrained_path: "log/TF-ProFM/tf_profm_default-2c740181/pretrain/best_pretrain.pt"
+  # - name: tf_profm_default_small_1shot_seed44
+  #   overrides:
+  #     seed: 44
+  #     model_size: small
+  #     finetune_shot: 1
+  #     pretrained_path: "log/TF-ProFM/tf_profm_default-4f35c45b/pretrain/best_pretrain.pt"
 
 
-  - name: tf_profm_default_small_5shot_seed43
-    overrides:
-      seed: 43
-      model_size: small
-      finetune_shot: 5
-      pretrained_path: "log/TF-ProFM/tf_profm_default-6f421537/pretrain/best_pretrain.pt"
 
-  - name: tf_profm_default_small_5shot_seed44
-    overrides:
-      seed: 44
-      model_size: small
-      finetune_shot: 5
-      pretrained_path: "log/TF-ProFM/tf_profm_default-4f35c45b/pretrain/best_pretrain.pt"
-
-  - name: tf_profm_default_small_10shot_seed42
-    overrides: 
-      seed: 42
-      model_size: small
-      finetune_shot: 10
-      pretrained_path: "log/TF-ProFM/tf_profm_default-2c740181/pretrain/best_pretrain.pt"
+  # - name: tf_profm_default_small_10shot_seed42
+  #   overrides: 
+  #     seed: 42
+  #     model_size: small
+  #     finetune_shot: 10
+  #     pretrained_path: "log/TF-ProFM/tf_profm_default-2c740181/pretrain/best_pretrain.pt"
 
 
-  - name: tf_profm_default_small_10shot_seed43
-    overrides:
-      seed: 43
-      model_size: small
-      finetune_shot: 10
-      pretrained_path: "log/TF-ProFM/tf_profm_default-6f421537/pretrain/best_pretrain.pt"
+  # - name: tf_profm_default_small_10shot_seed43
+  #   overrides:
+  #     seed: 43
+  #     model_size: small
+  #     finetune_shot: 10
+  #     pretrained_path: "log/TF-ProFM/tf_profm_default-6f421537/pretrain/best_pretrain.pt"
 
-  - name: tf_profm_default_small_10shot_seed44
-    overrides:
-      seed: 44
-      model_size: small
-      finetune_shot: 10
-      pretrained_path: "log/TF-ProFM/tf_profm_default-4f35c45b/pretrain/best_pretrain.pt"
+  # - name: tf_profm_default_small_10shot_seed44
+  #   overrides:
+  #     seed: 44
+  #     model_size: small
+  #     finetune_shot: 10
+  #     pretrained_path: "log/TF-ProFM/tf_profm_default-4f35c45b/pretrain/best_pretrain.pt"
 
 
 

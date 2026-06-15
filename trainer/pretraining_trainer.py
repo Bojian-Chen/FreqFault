@@ -1,3 +1,4 @@
+import csv
 import os
 
 import torch
@@ -23,6 +24,159 @@ from utils.precision import optimizer_step
 from utils.progress import iter_batches
 from utils.run_logging import run_core_lines
 from utils.scheduler import build_scheduler
+
+
+class _PretrainMetricLogger:
+    def __init__(self, pretrain_dir, model_arch):
+        self.pretrain_dir = pretrain_dir
+        self.model_arch = str(model_arch)
+        self.batch_records = []
+        self.epoch_records = []
+        self.batch_path = os.path.join(pretrain_dir, "batch_loss.csv")
+        self.epoch_path = os.path.join(pretrain_dir, "epoch_loss.csv")
+        self.plot_path = os.path.join(
+            pretrain_dir,
+            "pretrain_loss_curve.png",
+        )
+
+        os.makedirs(pretrain_dir, exist_ok=True)
+        with open(self.batch_path, "w", newline="", encoding="utf-8") as file:
+            writer = csv.writer(file)
+            writer.writerow([
+                "global_step",
+                "epoch",
+                "batch",
+                "loss",
+                "learning_rate",
+            ])
+        with open(self.epoch_path, "w", newline="", encoding="utf-8") as file:
+            writer = csv.writer(file)
+            writer.writerow([
+                "epoch",
+                "end_global_step",
+                "train_loss",
+                "val_loss",
+            ])
+
+    def log_batch(self, global_step, epoch, batch, loss, learning_rate):
+        record = {
+            "global_step": int(global_step),
+            "epoch": int(epoch),
+            "batch": int(batch),
+            "loss": float(loss),
+            "learning_rate": float(learning_rate),
+        }
+        self.batch_records.append(record)
+        with open(self.batch_path, "a", newline="", encoding="utf-8") as file:
+            writer = csv.writer(file)
+            writer.writerow([
+                record["global_step"],
+                record["epoch"],
+                record["batch"],
+                "%.10g" % record["loss"],
+                "%.10g" % record["learning_rate"],
+            ])
+
+    def log_epoch(self, epoch, end_global_step, train_loss, val_loss):
+        record = {
+            "epoch": int(epoch),
+            "end_global_step": int(end_global_step),
+            "train_loss": float(train_loss),
+            "val_loss": float(val_loss),
+        }
+        self.epoch_records.append(record)
+        with open(self.epoch_path, "a", newline="", encoding="utf-8") as file:
+            writer = csv.writer(file)
+            writer.writerow([
+                record["epoch"],
+                record["end_global_step"],
+                "%.10g" % record["train_loss"],
+                "%.10g" % record["val_loss"],
+            ])
+        self.plot()
+
+    def plot(self):
+        if not self.batch_records:
+            return
+        try:
+            import matplotlib
+            matplotlib.use("Agg")
+            import matplotlib.pyplot as plt
+        except ImportError as exc:
+            print(
+                "Skipping pretraining loss plot because matplotlib is "
+                "unavailable: %s" % exc
+            )
+            return
+
+        steps = [record["global_step"] for record in self.batch_records]
+        losses = [record["loss"] for record in self.batch_records]
+        smooth_window = max(1, min(50, len(losses) // 20))
+        smooth_losses = []
+        running_sum = 0.0
+        for index, loss in enumerate(losses):
+            running_sum += loss
+            if index >= smooth_window:
+                running_sum -= losses[index - smooth_window]
+            denominator = min(index + 1, smooth_window)
+            smooth_losses.append(running_sum / float(denominator))
+
+        figure, axis = plt.subplots(figsize=(10, 5.5))
+        axis.plot(
+            steps,
+            losses,
+            color="#4C78A8",
+            linewidth=0.8,
+            alpha=0.35,
+            label="train batch loss",
+        )
+        axis.plot(
+            steps,
+            smooth_losses,
+            color="#1F4E79",
+            linewidth=1.8,
+            label="train rolling mean (%d steps)" % smooth_window,
+        )
+        if self.epoch_records:
+            epoch_steps = [
+                record["end_global_step"]
+                for record in self.epoch_records
+            ]
+            train_losses = [
+                record["train_loss"]
+                for record in self.epoch_records
+            ]
+            val_losses = [
+                record["val_loss"]
+                for record in self.epoch_records
+            ]
+            axis.scatter(
+                epoch_steps,
+                train_losses,
+                color="#F58518",
+                marker="o",
+                s=32,
+                zorder=3,
+                label="epoch train loss",
+            )
+            axis.plot(
+                epoch_steps,
+                val_losses,
+                color="#E45756",
+                marker="o",
+                linewidth=1.5,
+                zorder=3,
+                label="epoch val loss",
+            )
+
+        axis.set_title("%s pretraining loss" % self.model_arch)
+        axis.set_xlabel("optimizer step")
+        axis.set_ylabel("loss")
+        axis.grid(True, alpha=0.25)
+        axis.legend()
+        figure.tight_layout()
+        figure.savefig(self.plot_path, dpi=180)
+        plt.close(figure)
 
 
 def _all_gather_variable_first_dim(tensor, differentiable=True):
@@ -90,6 +244,12 @@ def _save_pretrain_result(path, args, best_loss, best_path):
         "pretrain_method: %s" % args.pretrain_method,
         "best_val_loss: %.6f" % best_loss,
         "best_checkpoint: %s" % best_path,
+        "batch_loss_log: %s"
+        % os.path.join(args.pretrain_dir, "batch_loss.csv"),
+        "epoch_loss_log: %s"
+        % os.path.join(args.pretrain_dir, "epoch_loss.csv"),
+        "loss_curve: %s"
+        % os.path.join(args.pretrain_dir, "pretrain_loss_curve.png"),
     ]
     with open(path, "w", encoding="utf-8") as file:
         file.write("\n".join(lines))
@@ -230,9 +390,18 @@ def _effective_steps(loader, limit):
     return len(loader)
 
 
+def _mean_loss_for_logging(loss):
+    value = loss.detach().to(dtype=torch.float64)
+    if is_distributed():
+        dist.all_reduce(value, op=dist.ReduceOp.SUM)
+        value = value / float(dist.get_world_size())
+    return float(value.item())
+
+
 def _run_epoch(args, model, loader, device, epoch, total_epochs,
                optimizer=None, scaler=None, scheduler=None,
-               trainable_parameters=None):
+               trainable_parameters=None, metric_logger=None,
+               global_step=0):
     is_train = optimizer is not None
     model.train(is_train)
     if args.pretrain_method == "contrastcluster":
@@ -248,7 +417,7 @@ def _run_epoch(args, model, loader, device, epoch, total_epochs,
     if is_train:
         set_sampler_epoch(loader, epoch)
 
-    for _, batch, progress_bar in iter_batches(
+    for batch_idx, batch, progress_bar in iter_batches(
         loader,
         limit,
         description,
@@ -258,6 +427,7 @@ def _run_epoch(args, model, loader, device, epoch, total_epochs,
         sample_rate = _batch_sample_rate(batch, x, device, args)
 
         if is_train:
+            learning_rate = float(optimizer.param_groups[0]["lr"])
             optimizer.zero_grad(set_to_none=True)
             with autocast_context(args, device):
                 loss = _compute_loss(args, model, criterion, x, sample_rate=sample_rate)
@@ -277,6 +447,19 @@ def _run_epoch(args, model, loader, device, epoch, total_epochs,
 
         total_loss += loss.detach().item()
         total_batches += 1
+        if is_train and bool(getattr(args, "save_logs", True)):
+            global_step += 1
+            logged_loss = _mean_loss_for_logging(loss)
+            if metric_logger is not None:
+                metric_logger.log_batch(
+                    global_step=global_step,
+                    epoch=epoch,
+                    batch=batch_idx + 1,
+                    loss=logged_loss,
+                    learning_rate=learning_rate,
+                )
+        elif is_train:
+            global_step += 1
         progress_bar.set_postfix(loss="%.4f" % (total_loss / total_batches))
 
     totals = torch.tensor(
@@ -290,7 +473,7 @@ def _run_epoch(args, model, loader, device, epoch, total_epochs,
 
     if total_batches == 0:
         raise RuntimeError("No batches were processed during pretraining")
-    return total_loss / total_batches
+    return total_loss / total_batches, global_step
 
 
 def train_pretraining(args, train_loader, val_loader, device):
@@ -351,8 +534,15 @@ def train_pretraining(args, train_loader, val_loader, device):
     latest_path = os.path.join(args.pretrain_dir, "latest_pretrain.pt")
     epoch_checkpoint_dir = os.path.join(args.pretrain_dir, "checkpoints")
     save_artifacts = bool(getattr(args, "save_logs", True))
+    metric_logger = None
+    if is_main_process() and save_artifacts:
+        metric_logger = _PretrainMetricLogger(
+            args.pretrain_dir,
+            args.model_arch,
+        )
+    global_step = 0
     for epoch in range(1, args.pretrain_epochs + 1):
-        train_loss = _run_epoch(
+        train_loss, global_step = _run_epoch(
             args,
             model,
             train_loader,
@@ -363,15 +553,18 @@ def train_pretraining(args, train_loader, val_loader, device):
             scaler=scaler,
             scheduler=scheduler,
             trainable_parameters=trainable_parameters,
+            metric_logger=metric_logger,
+            global_step=global_step,
         )
         if val_loader is not None:
-            val_loss = _run_epoch(
+            val_loss, _ = _run_epoch(
                 args,
                 model,
                 val_loader,
                 device,
                 epoch,
                 args.pretrain_epochs,
+                global_step=global_step,
             )
         else:
             val_loss = train_loss
@@ -381,6 +574,13 @@ def train_pretraining(args, train_loader, val_loader, device):
                 "Pretrain epoch %03d/%03d | train_loss %.6f | val_loss %.6f"
                 % (epoch, args.pretrain_epochs, train_loss, val_loss)
             )
+            if metric_logger is not None:
+                metric_logger.log_epoch(
+                    epoch=epoch,
+                    end_global_step=global_step,
+                    train_loss=train_loss,
+                    val_loss=val_loss,
+                )
 
         if is_main_process() and save_artifacts:
             checkpoint_extra = {

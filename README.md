@@ -490,6 +490,17 @@ bin 总是丢弃。
 截断掉的高频 bins 统计成 `[tail_ratio, mean, std, max, rms]`，通过带
 LayerNorm 的 gated residual 加到频域 feature；该统计不参与频域分支自身对比。
 
+预训练启用 `save_logs: true` 时，会在每个 run 的 `pretrain/` 下自动保存：
+
+```text
+batch_loss.csv             每个训练 batch 的 global step、epoch、loss、learning rate
+epoch_loss.csv             每个 epoch 的 train loss 和 validation loss
+pretrain_loss_curve.png    逐 step loss、滚动均值和 epoch validation loss 曲线
+```
+
+CSV 在每个 batch/epoch 完成后立即追加；曲线图在每次 validation 后刷新。
+DDP 训练时，batch loss 先对所有 rank 求均值，再由主进程写入。
+
 ## Parquet 读取优化
 
 如果长期使用 parquet 数据，读取速度主要受 row group 随机访问和 DataLoader worker
