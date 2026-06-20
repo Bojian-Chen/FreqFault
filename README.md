@@ -74,6 +74,7 @@ python main.py --config configs/experiments/single_runs/lstm_default.yaml
 python main.py --config configs/experiments/single_runs/c_transformer_default.yaml
 python main.py --config configs/experiments/single_runs/hse_default.yaml
 python main.py --config configs/experiments/single_runs/fisher_default.yaml
+python main.py --config configs/experiments/single_runs/fisher_official_default.yaml
 python main.py --sweep_config configs/experiments/sweeps/wdcnn_qcnn_lstm_finetune_sweep.yaml
 python main.py --sweep_config configs/experiments/sweeps/hse_pretrain_finetune_sweep.yaml
 python main.py --sweep_config configs/experiments/sweeps/fisher_pretrain_finetune_sweep.yaml
@@ -219,6 +220,19 @@ FISHER 默认配置使用 `stage: all`：先以单通道 masked spectrogram-patc
 完成预训练，然后自动加载同一次运行生成的 `best_pretrain.pt`，冻结 encoder，
 使用 `train_1p` 作为 reference set 做 5-NN。虽然结果仍写在 `finetune/`
 目录，但 KNN 阶段不会更新任何模型参数。
+
+官方 FISHER 使用 `model_arch: FISHER` 和
+`configs/experiments/single_runs/fisher_official_default.yaml`。它从 Hugging
+Face checkpoint 直接加载 `jiangab/FISHER-tiny-0723`，在模型内按官方
+25ms/10ms STFT 预处理
+raw time series，并对 sub-band 特征做均值池化用于 KNN。首次运行需要官方
+FISHER 的可选依赖，例如 `timm`、`einops`、`safetensors`，以及支持
+`trust_remote_code` 的 `transformers`。
+`fisher_size` 支持 `tiny`、`mini`、`small`，分别映射到官方 HF checkpoint。
+`configs/experiments/sweeps/fisher_official_knn_sweep.yaml` 会运行三种尺寸在
+seed 42/43/44 下的 KNN 测试。官方 FISHER 也支持 `finetune_method: train`
+的监督微调；默认 `fisher_freeze_backbone: true` 只训练线性分类头，设为
+`false` 时会端到端更新 FISHER backbone。
 
 TimeFreq 监督微调支持两种分支融合：
 

@@ -1,0 +1,180 @@
+# Core ablations for the current time-frequency method on the server setup.
+# Run with:
+#   python main.py --sweep_config configs/experiments/ablations/timefreq_core_ablation_knn_server.yaml
+#
+# Baseline comes from:
+#   configs/base_configs/base_timefreq_server.yaml
+#
+# The base method is:
+# - no time/source normalization; per-sample min-max frequency normalization
+# - time MHA tokenizer
+# - global_fft
+# - harmonic PoPE
+# - high-frequency tail stats
+# - time/frequency branch self-contrast enabled
+
+base_config: ../../base_configs/base_timefreq_server.yaml
+
+# Optional quick debug settings. Uncomment when checking the sweep mechanics.
+base:
+  data_normalize: none
+  time_data_normalize: none
+  freq_fft_source_normalize: none
+  freq_data_normalize: sample_minmax
+  time_self_contrast_weight: 0.0
+  freq_max_bins: 800
+  early_stopping_patience: 5
+  finetune_method: knn
+  knn_neighbors: 5
+  knn_feature_space: backbone
+  knn_reference_split: train
+  finetune_shot: 0
+  pretrained_run: ""
+  pretrained_checkpoint: best
+  eval_batch_size: 32
+  stage: finetune
+
+experiments:
+  # - name: ab_base
+  #   overrides: {}
+
+  # - name: ab_no_freq_tail_knn_seed42
+  #   overrides:
+  #     freq_tail_stats: false
+  #     seed: 42
+  #     pretrained_path: log/timefreq/ab_no_freq_tail/pretrain/best_pretrain.pt
+
+  # - name: ab_no_freq_tail_knn_seed43
+  #   overrides:
+  #     freq_tail_stats: false
+  #     seed: 43
+  #     pretrained_path: log/timefreq/ab_no_freq_tail_seed43/pretrain/best_pretrain.pt
+
+  # - name: ab_no_freq_tail_knn_seed44
+  #   overrides:
+  #     freq_tail_stats: false
+  #     seed: 44
+  #     pretrained_path: log/timefreq/ab_no_freq_tail_seed44/pretrain/best_pretrain.pt
+
+  # - name: ab_no_harmonic_pope_knn_seed42
+  #   overrides:
+  #     freq_position_encoding: additive_log_sincos
+  #     seed: 42
+  #     pretrained_path: log/timefreq/ab_no_harmonic_pope/pretrain/best_pretrain.pt
+
+  # - name: ab_no_harmonic_pope_knn_seed43
+  #   overrides:
+  #     freq_position_encoding: additive_log_sincos
+  #     seed: 43
+  #     pretrained_path: log/timefreq/ab_no_harmonic_pope_seed43/pretrain/best_pretrain.pt
+
+  # - name: ab_no_harmonic_pope_knn_seed44
+  #   overrides:
+  #     freq_position_encoding: additive_log_sincos
+  #     seed: 44
+  #     pretrained_path: log/timefreq/ab_no_harmonic_pope_seed44/pretrain/best_pretrain.pt
+
+  # - name: ab_no_freq_position_knn_seed42
+  #   overrides:
+  #     freq_position_encoding: none
+  #     seed: 42
+  #     pretrained_path: log/timefreq/ab_no_freq_position/pretrain/best_pretrain.pt
+
+  # - name: ab_no_freq_position_knn_seed43
+  #   overrides:
+  #     freq_position_encoding: none
+  #     seed: 43
+  #     pretrained_path: log/timefreq/ab_no_freq_position_seed43/pretrain/best_pretrain.pt
+
+  # - name: ab_no_freq_position_knn_seed44
+  #   overrides:
+  #     freq_position_encoding: none
+  #     seed: 44
+  #     pretrained_path: log/timefreq/ab_no_freq_position_seed44/pretrain/best_pretrain.pt
+
+
+  # - name: ab_sequence_freq_position_knn_seed42
+  #   overrides:
+  #     freq_tokenizer: global_fft
+  #     freq_position_encoding: sequence_sincos
+  #     seed: 42
+  #     pretrained_path: log/timefreq/ab_sequence_freq_position/pretrain/best_pretrain.pt
+
+  # - name: ab_sequence_freq_position_knn_seed43
+  #   overrides:
+  #     freq_tokenizer: global_fft
+  #     freq_position_encoding: sequence_sincos
+  #     seed: 43
+  #     pretrained_path: log/timefreq/ab_sequence_freq_position_seed43/pretrain/best_pretrain.pt
+
+  # - name: ab_sequence_freq_position_knn_seed44
+  #   overrides:
+  #     freq_tokenizer: global_fft
+  #     freq_position_encoding: sequence_sincos
+  #     seed: 44
+  #     pretrained_path: log/timefreq/ab_sequence_freq_position_seed44/pretrain/best_pretrain.pt
+
+  - name: ab_fft_patch_sequence_position_knn_seed42
+    overrides:
+      freq_tokenizer: fft_patch_conv
+      freq_patch_size: 64
+      freq_patch_projection: linear
+      freq_patch_include_log_position: false
+      freq_position_encoding: sequence_sincos
+      freq_tail_stats: false
+      seed: 42
+      pretrained_path: log/timefreq/ab_fft_patch_sequence_position_seed42/pretrain/best_pretrain.pt
+
+  # - name: ab_fft_patch_sequence_position_knn_seed43
+  #   overrides:
+  #     freq_tokenizer: fft_patch_conv
+  #     freq_patch_size: 64
+  #     freq_patch_projection: linear
+  #     freq_patch_include_log_position: false
+  #     freq_position_encoding: sequence_sincos
+  #     freq_tail_stats: false
+  #     seed: 43
+  #     pretrained_path: log/timefreq/ab_fft_patch_sequence_position_seed43/pretrain/best_pretrain.pt
+
+  # - name: ab_fft_patch_sequence_position_knn_seed44
+  #   overrides:
+  #     freq_tokenizer: fft_patch_conv
+  #     freq_patch_size: 64
+  #     freq_patch_projection: linear
+  #     freq_patch_include_log_position: false
+  #     freq_position_encoding: sequence_sincos
+  #     freq_tail_stats: false
+  #     seed: 44
+  #     pretrained_path: log/timefreq/ab_fft_patch_sequence_position_seed44/pretrain/best_pretrain.pt
+
+  # - name: ab_no_freq_self_contrast_knn_seed42
+  #   overrides:
+  #     freq_self_contrast_weight: 0.0
+  #     seed: 42
+  #     pretrained_path: log/timefreq/ab_no_freq_self_contrast/pretrain/best_pretrain.pt
+  # - name: ab_no_freq_self_contrast_knn_seed43
+  #   overrides:
+  #     freq_self_contrast_weight: 0.0
+  #     seed: 43
+  #     pretrained_path: log/timefreq/ab_no_freq_self_contrast_seed43/pretrain/best_pretrain.pt
+  # - name: ab_no_freq_self_contrast_knn_seed44
+  #   overrides:
+  #     freq_self_contrast_weight: 0.0
+  #     seed: 44
+  #     pretrained_path: log/timefreq/ab_no_freq_self_contrast_seed44/pretrain/best_pretrain.pt
+
+  # - name: pretrain_freq_only_knn_seed42
+  #   overrides:
+  #     seed: 42
+  #     model_arch: freq_only
+  #     pretrained_path: log/freq_only/pretrain_freq_only/pretrain/best_pretrain.pt
+  # - name: pretrain_freq_only_knn_seed43
+  #   overrides:
+  #     seed: 43
+  #     model_arch: freq_only
+  #     pretrained_path: log/freq_only/pretrain_freq_only_seed43/pretrain/best_pretrain.pt
+  # - name: pretrain_freq_only_knn_seed44
+  #   overrides:
+  #     seed: 44
+  #     model_arch: freq_only
+  #     pretrained_path: log/freq_only/pretrain_freq_only_seed44/pretrain/best_pretrain.pt

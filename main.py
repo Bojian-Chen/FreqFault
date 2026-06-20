@@ -58,6 +58,7 @@ def build_parser():
             "GPT4TS",
             "C-Transformer",
             "HSE",
+            "FISHER",
             "short_window_adapted_fisher",
         ],
         default="timefreq",
@@ -65,7 +66,7 @@ def build_parser():
             "Backbone architecture: unifault, time_only, freq_only, "
             "timefreq, stft_vit, TF-ProFM, WDCNN, QCNN, SimpleCNN, "
             "SimpleTransformer, LSTM, MOMENT, GPT4TS, or "
-            "C-Transformer, HSE, or short_window_adapted_fisher."
+            "C-Transformer, HSE, FISHER, or short_window_adapted_fisher."
         ),
     )
     parser.add_argument(

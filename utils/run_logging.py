@@ -212,6 +212,21 @@ def run_core_lines(args):
             "hse_patch_size_c: %d" % args.hse_patch_size_c,
             "hse_num_patches: %d" % args.hse_num_patches,
         ])
+    if args.model_arch == "FISHER":
+        lines.extend([
+            "fisher_baseline: official FISHER",
+            "fisher_official_model: true",
+            "fisher_size: %s" % args.fisher_size,
+            "fisher_hf_model: %s" % args.fisher_hf_model,
+            "fisher_variable_length: true",
+            "fisher_feature_pooling: band_mean",
+            "fisher_freeze_backbone: %s" % bool(args.fisher_freeze_backbone),
+            "fisher_stft_window_seconds: %.8g"
+            % args.fisher_stft_window_seconds,
+            "fisher_stft_hop_seconds: %.8g"
+            % args.fisher_stft_hop_seconds,
+            "fisher_max_time_frames: %d" % args.fisher_max_time_frames,
+        ])
     if args.model_arch == "short_window_adapted_fisher":
         lines.extend([
             "fisher_baseline: short-window adapted-FISHER",

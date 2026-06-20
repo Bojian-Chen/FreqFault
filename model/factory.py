@@ -8,6 +8,7 @@ from model.hse import HSEBackbone
 from model.gpt4ts import GPT4TSBackbone
 from model.lstm_baseline import LSTMBaselineBackbone
 from model.moment_baseline import MOMENTBackbone
+from model.official_fisher import OfficialFISHERBackbone
 from model.short_window_adapted_fisher import MaskedShortWindowAdaptedFISHER
 from model.short_window_adapted_fisher import ShortWindowAdaptedFISHER
 from model.simple_transformer import SimpleTransformerBackbone
@@ -116,6 +117,14 @@ def build_model(args, num_classes=None, for_pretraining=False):
 
     if getattr(model_args, "model_arch", "unifault") == "HSE":
         return HSEBackbone(model_args)
+
+    if getattr(model_args, "model_arch", "unifault") == "FISHER":
+        if for_pretraining:
+            raise ValueError(
+                "Official FISHER loads pretrained checkpoints and supports "
+                "framework stage=finetune only"
+            )
+        return OfficialFISHERBackbone(model_args)
 
     if (
         getattr(model_args, "model_arch", "unifault")

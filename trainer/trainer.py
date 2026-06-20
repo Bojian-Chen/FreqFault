@@ -5,6 +5,8 @@ import os
 
 import numpy as np
 
+from cli_args.fisher import fisher_size_config
+from cli_args.fisher import resolve_fisher_hf_model
 from cli_args.moment_baseline import resolve_moment_hf_model
 from cli_args.gpt4ts import gpt4ts_patch_count
 from trainer.fine_tuning_trainer import train_finetuning
@@ -80,6 +82,18 @@ def apply_model_config(args):
         args.embed_dim = 768
         args.heads = 12
         args.depth = int(args.gpt4ts_layers)
+        if int(getattr(args, "contrastive_projection_dim", 0)) <= 0:
+            args.contrastive_projection_dim = 16
+        return
+
+    if args.model_arch == "FISHER":
+        fisher_size = getattr(args, "fisher_size", "tiny")
+        args.fisher_hf_model = resolve_fisher_hf_model(
+            fisher_size,
+            getattr(args, "fisher_hf_model", ""),
+        )
+        for key, value in fisher_size_config(fisher_size).items():
+            setattr(args, key, value)
         if int(getattr(args, "contrastive_projection_dim", 0)) <= 0:
             args.contrastive_projection_dim = 16
         return
@@ -485,6 +499,28 @@ def configure_model_arch(args):
                 raise ValueError("%s must be > 0" % field)
         if float(args.window_seconds) <= 0:
             raise ValueError("window_seconds must be > 0 for HSE")
+    elif args.model_arch == "FISHER":
+        args.input_domain = "time_masked"
+        if getattr(args, "stage", "finetune") != "finetune":
+            raise ValueError(
+                "Official FISHER loads pretrained checkpoints and supports "
+                "framework stage=finetune only"
+            )
+        if float(args.window_seconds) <= 0:
+            raise ValueError("window_seconds must be > 0 for FISHER")
+        positive_fields = [
+            "fisher_stft_window_seconds",
+            "fisher_stft_hop_seconds",
+            "fisher_max_time_frames",
+            "fisher_spec_std",
+        ]
+        for field in positive_fields:
+            if float(getattr(args, field)) <= 0:
+                raise ValueError("%s must be > 0" % field)
+        args.fisher_hf_model = resolve_fisher_hf_model(
+            getattr(args, "fisher_size", "tiny"),
+            getattr(args, "fisher_hf_model", ""),
+        )
     elif args.model_arch == "short_window_adapted_fisher":
         args.input_domain = "time_masked"
         if getattr(args, "stage", "all") not in [
@@ -572,6 +608,8 @@ def _resample_target_len(args):
     if args.model_arch == "C-Transformer":
         return int(args.c_transformer_input_len)
     if args.model_arch == "HSE":
+        return 0
+    if args.model_arch == "FISHER":
         return 0
     if args.model_arch == "short_window_adapted_fisher":
         return 0
@@ -1427,6 +1465,8 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
         )
     if args.model_arch == "HSE":
         input_parts.append("variable_length=true")
+    if args.model_arch == "FISHER":
+        input_parts.append("variable_length=true")
     if args.model_arch == "short_window_adapted_fisher":
         input_parts.append("variable_length=true")
     print("  Input: %s" % " ".join(input_parts))
@@ -1626,6 +1666,21 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
                 args.heads,
             )
         )
+    if args.model_arch == "FISHER":
+        print(
+            "  Official FISHER: size=%s checkpoint=%s STFT window=%.4fs hop=%.4fs "
+            "max_time_frames=%d feature_pooling=band_mean embed_dim=%d "
+            "freeze_backbone=%s"
+            % (
+                args.fisher_size,
+                args.fisher_hf_model,
+                args.fisher_stft_window_seconds,
+                args.fisher_stft_hop_seconds,
+                args.fisher_max_time_frames,
+                args.embed_dim,
+                bool(args.fisher_freeze_backbone),
+            )
+        )
     if args.model_arch == "short_window_adapted_fisher":
         print(
             "  Short-window adapted-FISHER: STFT window=%.4fs hop=%.4fs "
@@ -1776,10 +1831,17 @@ def print_run_summary(args, role, dataloaders, device, data_dir, data_ids,
             "  HSE input length: variable "
             "(no resampling; random patches use valid time_mask)"
         )
+    if args.model_arch == "FISHER":
+        print(
+            "  Official FISHER input length: variable "
+            "(no resampling; sampling rate is derived from raw_len/%.6gs)"
+            % float(args.window_seconds)
+        )
     if args.model_arch == "short_window_adapted_fisher":
         print(
             "  Short-window adapted-FISHER input length: variable "
-            "(no resampling; sampling rate is derived from raw_len/0.1s)"
+            "(no resampling; sampling rate is derived from raw_len/%.6gs)"
+            % float(args.window_seconds)
         )
     print("  Output: %s" % args.run_dir)
     if role.startswith("Fine-tuning"):
@@ -1987,7 +2049,7 @@ def run_finetune_for_dataset(args, device, data_id, split_outputs, pretrained_pa
     result = train_finetuning(
         args,
         finetune_loaders.get("train"),
-        finetune_loaders["val"],
+        finetune_loaders.get("val"),
         finetune_loaders.get("test"),
         device,
         pretrained_path=pretrained_path,

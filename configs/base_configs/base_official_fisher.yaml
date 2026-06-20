@@ -1,0 +1,45 @@
+# Official FISHER Hugging Face checkpoint feature extraction.
+# This uses jianganbai/FISHER, not the local short-window adapted variant.
+
+base_config: base_unifault.yaml
+
+stage: finetune
+model_arch: FISHER
+model_size: tiny
+
+pretrain_data_dir: /home/xyc3090/data1/PHMFD-data-prepocessing/Process_data/
+finetune_data_dir: /home/xyc3090/data1/PHMFD-data-prepocessing/Process_data/
+
+window_seconds: 1.0
+unifault_resample_len: 0
+data_normalize: none
+time_data_normalize: none
+augment_methods: []
+
+fisher_hf_model: ""
+fisher_size: tiny
+fisher_freeze_backbone: true
+fisher_stft_window_seconds: 0.025
+fisher_stft_hop_seconds: 0.01
+fisher_max_time_frames: 1024
+fisher_spec_mean: -3.017344307886898
+fisher_spec_std: 2.1531635155379805
+
+finetune_method: knn
+knn_neighbors: 5
+knn_feature_space: backbone
+knn_reference_split: train
+finetune_shot: 0
+finetune_batch_size: 16
+eval_batch_size: 16
+
+num_workers: 2
+parquet_num_workers: 2
+parquet_cache_row_groups: 2
+
+pretrained_path: ""
+pretrained_run: ""
+
+run_name: ""
+fixed_run_name: true
+lr: 0.01

@@ -1,0 +1,61 @@
+# Official Hugging Face FISHER KNN evaluation over three sizes and seeds.
+# Run with:
+#   conda run -n phmfd-fisher python main.py --sweep_config configs/experiments/sweeps/fisher_official_knn_sweep.yaml
+base_config: ../../base_configs/base_official_fisher.yaml
+
+experiments:
+  # - name: official_fisher_tiny_knn_1p
+  #   overrides:
+  #     fisher_size: tiny
+  #     fisher_hf_model: jiangab/FISHER-tiny-0723
+
+
+  - name: official_fisher_tiny_knn_5shot
+    overrides:
+      fisher_size: tiny
+      finetune_shot: 5
+      knn_neighbors: 3
+
+  # - name: official_fisher_tiny_knn_10shot
+  #   overrides:
+  #     fisher_size: tiny
+  #     fisher_hf_model: jiangab/FISHER-tiny-0723
+  #     finetune_shot: 10
+
+  # - name: official_fisher_mini_knn_1p
+  #   overrides:
+  #     fisher_size: mini
+  #     fisher_hf_model: jiangab/FISHER-mini-0723
+
+
+  - name: official_fisher_mini_knn_5shot
+    overrides:
+      fisher_size: mini
+      fisher_hf_model: jiangab/FISHER-mini-0723
+      finetune_shot: 5
+      knn_neighbors: 3
+  # - name: official_fisher_mini_knn_10shot
+  #   overrides:
+  #     fisher_size: mini
+  #     fisher_hf_model: jiangab/FISHER-mini-0723
+  #     finetune_shot: 10
+
+  # - name: official_fisher_small_knn_1p
+  #   overrides:
+  #     fisher_size: small
+  #     fisher_hf_model: jiangab/FISHER-small-0723
+
+
+  - name: official_fisher_small_knn_5shot
+    overrides:
+      fisher_size: small
+      finetune_shot: 5
+      fisher_hf_model: jiangab/FISHER-small-0723
+      knn_neighbors: 3
+
+  # - name: official_fisher_small_knn_10shot
+  #   overrides:
+  #     fisher_size: small
+  #     finetune_shot: 10
+  #     fisher_hf_model: jiangab/FISHER-small-0723
+
