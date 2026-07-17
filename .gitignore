@@ -25,6 +25,7 @@ PHMT/*
 *.png
 *.pdf
 *.svg
+*.npz
 BearingGearboxFM-dev/*
 
 
