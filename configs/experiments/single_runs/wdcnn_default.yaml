@@ -1,8 +1,0 @@
-# Reproduced BearingGearboxFM WDCNN supervised baseline.
-# Run with:
-#   python main.py --config configs/experiments/single_runs/wdcnn_default.yaml
-
-base_config: ../../base_configs/base_cnn_baselines.yaml
-
-model_arch: WDCNN
-run_name: wdcnn_default

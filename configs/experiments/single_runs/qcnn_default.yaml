@@ -1,8 +1,0 @@
-# Reproduced BearingGearboxFM QCNN supervised baseline.
-# Run with:
-#   python main.py --config configs/experiments/single_runs/qcnn_default.yaml
-
-base_config: ../../base_configs/base_cnn_baselines.yaml
-
-model_arch: QCNN
-run_name: qcnn_default

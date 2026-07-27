@@ -313,14 +313,6 @@ def _mean_channel_features(features, batch_size, num_channels):
     return features.mean(dim=1)
 
 
-def _make_projector(embed_dim, projection_dim):
-    return nn.Sequential(
-        nn.Linear(embed_dim, embed_dim),
-        nn.GELU(),
-        nn.Linear(embed_dim, projection_dim),
-    )
-
-
 def _make_single_classifier(embed_dim, num_classes, dropout):
     if num_classes <= 0:
         return None
@@ -384,88 +376,6 @@ class LearnedGatedFusion(nn.Module):
         if return_weights:
             return fused, weights
         return fused
-
-
-def _masked_time_shift(x, time_mask=None, shift_ratio=0.05):
-    if time_mask is None:
-        max_shift = int(x.shape[-1] * float(shift_ratio))
-        if max_shift <= 0:
-            return x.clone()
-        shifts = torch.randint(
-            -max_shift,
-            max_shift + 1,
-            (x.size(0),),
-            device=x.device,
-        )
-        shifted = x.clone()
-        for batch_id, shift in enumerate(shifts.tolist()):
-            shifted[batch_id] = torch.roll(x[batch_id], shifts=shift, dims=-1)
-        return shifted
-
-    shifted = torch.zeros_like(x)
-    time_mask = time_mask.to(device=x.device, dtype=torch.bool)
-    valid_lengths = time_mask.sum(dim=1).detach().cpu().tolist()
-    for batch_id, valid_len in enumerate(valid_lengths):
-        valid_len = int(valid_len)
-        if valid_len <= 0:
-            continue
-        max_shift = int(valid_len * float(shift_ratio))
-        shift = 0
-        if max_shift > 0:
-            shift = int(torch.randint(
-                -max_shift,
-                max_shift + 1,
-                (1,),
-                device=x.device,
-            ).item())
-        shifted[batch_id, :, :valid_len] = torch.roll(
-            x[batch_id, :, :valid_len],
-            shifts=shift,
-            dims=-1,
-        )
-    return shifted
-
-
-def _masked_scale_jitter(x, data_mask=None, scale_std=0.1, jitter_std=0.01):
-    valid = None
-    if data_mask is not None:
-        valid = data_mask.to(device=x.device, dtype=torch.bool).unsqueeze(1)
-    scale = torch.normal(
-        mean=1.0,
-        std=float(scale_std),
-        size=(x.size(0), x.size(1), 1),
-        device=x.device,
-        dtype=x.dtype,
-    )
-    augmented = x * scale
-    if jitter_std > 0:
-        augmented = augmented + torch.randn_like(x) * float(jitter_std)
-    if valid is not None:
-        augmented = augmented.masked_fill(~valid, 0.0)
-    return augmented
-
-
-def _augment_spectrum(x, freq_mask=None, scale_std=0.1, bin_dropout=0.05):
-    scale = torch.normal(
-        mean=1.0,
-        std=float(scale_std),
-        size=(x.size(0), x.size(1), 1),
-        device=x.device,
-        dtype=x.dtype,
-    )
-    augmented = x * scale
-    if x.size(-1) > 1 and bin_dropout > 0:
-        drop = torch.rand(
-            x.size(0),
-            1,
-            x.size(-1),
-            device=x.device,
-        ) < float(bin_dropout)
-        augmented = augmented.masked_fill(drop, 0.0)
-    if freq_mask is not None:
-        valid = freq_mask.to(device=x.device, dtype=torch.bool).unsqueeze(1)
-        augmented = augmented.masked_fill(~valid, 0.0)
-    return augmented
 
 
 class TimeFrequencyFeatureMixin:

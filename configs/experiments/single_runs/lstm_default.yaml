@@ -1,7 +1,0 @@
-# Reproduced BearingGearboxFM random-patch LSTM supervised baseline.
-# Run with:
-#   python main.py --config configs/experiments/single_runs/lstm_default.yaml
-
-base_config: ../../base_configs/base_lstm.yaml
-
-run_name: lstm_default

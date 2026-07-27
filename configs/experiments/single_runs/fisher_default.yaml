@@ -1,6 +1,0 @@
-# Run with:
-#   python main.py --config configs/experiments/single_runs/fisher_default.yaml
-
-base_config: ../../base_configs/base_fisher.yaml
-
-run_name: short_window_adapted_fisher_default
