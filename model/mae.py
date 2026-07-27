@@ -2,7 +2,6 @@ import math
 
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
 
 from utils.losses import masked_mse_loss
 from .model_unifault import Transformer_bkbone

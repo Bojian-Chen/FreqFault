@@ -32,7 +32,7 @@ experiments:
   #     pretrained_path: log/TF-ProFM/tf_profm_default-4f35c45b/pretrain/best_pretrain.pt
 
   - name: tf_profm_default_knn_5shot_small_seed42
-    overrides: 
+    overrides:
       seed: 42
       model_size: small
       finetune_shot: 5

@@ -72,17 +72,13 @@ def build_parser():
     parser.add_argument(
         "--pretrain_data_dir",
         type=str,
-        # default="/data1/Unifault_release_v2/Unifault_release_v2/Unifault_release/dataset",
-        # default='data/Pretraining/',
-        default="/home/xyc3090/data1/PHMFD-data-prepocessing/Process_data/",
+        default="data/Pretraining",
         help="Directory containing pretraining dataset folders or direct split files.",
     )
     parser.add_argument(
         "--finetune_data_dir",
         type=str,
-        # default="data/Finetuning",
-        # default="/data1/Unifault_release_v2/Unifault_release_v2/Unifault_release/dataset",
-        default="/home/xyc3090/data1/PHMFD-data-prepocessing/Process_data/",
+        default="data/Finetuning",
         help="Directory containing fine-tuning dataset folders or direct split files.",
     )
     parser.add_argument(
@@ -102,7 +98,6 @@ def build_parser():
             # "HUST_Bearing",
             # "HUST_Motor",
             # "MCC5-THU-Gearbox",
-            
             # "HUST_Gearbox",
             # "MCC5-THU-Motor",
             # "UO",
@@ -114,7 +109,16 @@ def build_parser():
     parser.add_argument(
         "--finetune_data_ids",
         nargs="*",
-        default=["PU", "SEU_Bearing", "SEU_Gear", "HUST_Gearbox", "MCC5-THU-Motor", "M01", "M02", "M03"],
+        default=[
+            "PU",
+            "SEU_Bearing",
+            "SEU_Gear",
+            "HUST_Gearbox",
+            "MCC5-THU-Motor",
+            "M01",
+            "M02",
+            "M03",
+        ],
         help="Dataset folders under finetune_data_dir. Empty means auto-detect all.",
     )
     parser.add_argument(
@@ -339,7 +343,7 @@ def _ddp_worker(local_rank, args):
     os.environ.setdefault("MASTER_ADDR", args.master_addr)
     os.environ.setdefault("MASTER_PORT", str(args.master_port))
     run(args)
- 
+
 
 def launch_or_run(args):
     device_ids = _parse_devices(args.devices)

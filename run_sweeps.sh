@@ -1,13 +1,8 @@
 #!/usr/bin/env bash
-# set -euo pipefail
+set -euo pipefail
 
 # Default sweeps to run when no YAML paths are passed on the command line.
 # Edit this list for your usual batch.
-# SWEEPS=(
-#   "configs/experiments/sweeps/timefreq_ab_existing.yaml"
-#   "configs/experiments/sweeps/timefreq_existing.yaml"
-#   "configs/experiments/sweeps/timefreq_sens_existing.yaml"
-# )python notebooks/generate_sweep_from_logs.py log/timefreq   --output configs/experiments/sweeps/timefreq_sens_existing.yaml   --name_contains sens   --finetune_data_ids SDUST_Gear SDUST_Bearing
 SWEEPS=(
   # "configs/experiments/ablations/timefreq_core_ablation_server.yaml"
   # "configs/experiments/sweeps/timefreq_sweep_server.yaml"
@@ -27,7 +22,7 @@ for sweep in "${SWEEPS[@]}"; do
   fi
 
   echo "===== Running sweep: $sweep ====="
-  python main.py --sweep_config "$sweep"
+  "${PYTHON:-python}" main.py --sweep_config "$sweep"
 done
 
 echo "All sweeps finished."

@@ -1,24 +1,33 @@
-# Python
+# Python caches and environments
 __pycache__/
 *.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 .venv/
 venv/
-# VS Code
-.vscode/
 
-# 忽略 data 和 log 文件夹下的所有内容
-# data/*
-log/*
-# 保留 .gitkeep 文件
-# !data/.gitkeep
-!log/.gitkeep
+# Editors and operating systems
+.vscode/
+.idea/
+.DS_Store
+
+# Local datasets and run artifacts
 data/*
 log/*
+!log/.gitkeep
+
+# External reference repositories
 UniFault/*
 PHMT/*
+BearingGearboxFM-dev/*
+
+# Generated datasets, checkpoints, and figures
 *.csv
 *.h5
+*.parquet
 *.pth
+*.pt
 *.ckpt
 *.zip
 *.tar.gz
@@ -26,6 +35,4 @@ PHMT/*
 *.pdf
 *.svg
 *.npz
-BearingGearboxFM-dev/*
-
 

@@ -18,8 +18,8 @@ base:
   pretrained_path: ""
   pretrained_run: ""
   seed: 42
-  pretrain_data_dir: /home/xyc3090/data1/PHMFD-data-prepocessing/Process_data/
-  finetune_data_dir: /home/xyc3090/data1/PHMFD-data-prepocessing/Process_data/
+  pretrain_data_dir: data/Pretraining
+  finetune_data_dir: data/Finetuning
   # stage=all uses the default pretrain/finetune datasets inherited from
   # base_timefreq_server.yaml. The best checkpoint from this run's pretraining
   # stage is passed automatically to every downstream fine-tuning dataset.

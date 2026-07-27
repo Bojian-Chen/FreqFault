@@ -1,0 +1,6 @@
+# Optional pretrained baselines: GPT4TS, MOMENT, and official FISHER.
+transformers>=4.24
+momentfm
+timm
+einops
+safetensors

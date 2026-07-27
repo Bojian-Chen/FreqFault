@@ -23,52 +23,52 @@ base:
   early_stopping_patience: 10
 experiments:
   # - name: timefreq_seed42_800bins
-  #   overrides: 
+  #   overrides:
   #     seed: 42
 
-      
+
   # - name: timefreq_seed43_800bins
-  #   overrides: 
+  #   overrides:
   #     seed: 43
 
 
   - name: timefreq_seed44_800bins
-    overrides: 
+    overrides:
       seed: 44
 
 
   - name: timefreq_small_seed42_800bins
-    overrides: 
+    overrides:
       seed: 42
       time_frequency_embed_dim: 96
       time_frequency_heads: 3
-      
+
   - name: timefreq_small_seed43_800bins
-    overrides: 
+    overrides:
       seed: 43
       time_frequency_embed_dim: 96
       time_frequency_heads: 3
 
   - name: timefreq_small_seed44_800bins
-    overrides: 
+    overrides:
       seed: 44
       time_frequency_embed_dim: 96
       time_frequency_heads: 3
 
   - name: timefreq_tiny_seed42_800bins
-    overrides: 
+    overrides:
       seed: 42
       time_frequency_embed_dim: 64
       time_frequency_heads: 2
 
   - name: timefreq_tiny_seed43_800bins
-    overrides: 
+    overrides:
       seed: 43
       time_frequency_embed_dim: 64
       time_frequency_heads: 2
 
   - name: timefreq_tiny_seed44_800bins
-    overrides: 
+    overrides:
       seed: 44
       time_frequency_embed_dim: 64
       time_frequency_heads: 2

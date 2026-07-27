@@ -1,67 +1,19 @@
-#tf_profm_k_shot multi-run sweep.
+# TF-ProFM K-shot multi-run sweep.
 # Run with:
 #   python main.py --sweep_config configs/experiments/sweeps/tf_profm_k_shot.yaml
 #
-# This file uses both modes:
-# - experiments: manually named one-off runs
-# - matrix: automatic Cartesian product runs
+# Each run performs pretraining before K-shot fine-tuning so the configuration
+# does not depend on machine-local checkpoints.
 
 base_config: ../../base_configs/base_tf_profm.yaml
 
 base:
-  stage: finetune
+  stage: all
+  run_name: tf_profm_k_shot
+  pretrained_path: ""
   pretrained_run: ""
   pretrained_checkpoint: best
 
-experiments:
-  # - name: tf_profm_default_small_1shot_seed42
-  #   overrides: 
-  #     seed: 42
-  #     model_size: small
-  #     finetune_shot: 1
-  #     pretrained_path: "log/TF-ProFM/tf_profm_default-2c740181/pretrain/best_pretrain.pt"
-
-  # - name: tf_profm_default_small_1shot_seed43
-  #   overrides:
-  #     seed: 43
-  #     model_size: small
-  #     finetune_shot: 1
-  #     pretrained_path: "log/TF-ProFM/tf_profm_default-6f421537/pretrain/best_pretrain.pt"
-
-  # - name: tf_profm_default_small_1shot_seed44
-  #   overrides:
-  #     seed: 44
-  #     model_size: small
-  #     finetune_shot: 1
-  #     pretrained_path: "log/TF-ProFM/tf_profm_default-4f35c45b/pretrain/best_pretrain.pt"
-
-
-
-  # - name: tf_profm_default_small_10shot_seed42
-  #   overrides: 
-  #     seed: 42
-  #     model_size: small
-  #     finetune_shot: 10
-  #     pretrained_path: "log/TF-ProFM/tf_profm_default-2c740181/pretrain/best_pretrain.pt"
-
-
-  # - name: tf_profm_default_small_10shot_seed43
-  #   overrides:
-  #     seed: 43
-  #     model_size: small
-  #     finetune_shot: 10
-  #     pretrained_path: "log/TF-ProFM/tf_profm_default-6f421537/pretrain/best_pretrain.pt"
-
-  # - name: tf_profm_default_small_10shot_seed44
-  #   overrides:
-  #     seed: 44
-  #     model_size: small
-  #     finetune_shot: 10
-  #     pretrained_path: "log/TF-ProFM/tf_profm_default-4f35c45b/pretrain/best_pretrain.pt"
-
-
-
-
-
-
-
+matrix:
+  finetune_shot: [1, 5, 10]
+  seed: [42, 43, 44]

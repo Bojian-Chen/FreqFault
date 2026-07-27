@@ -1,4 +1,3 @@
-import torch
 import torch.nn as nn
 
 from cli_args.moment_baseline import resolve_moment_hf_model

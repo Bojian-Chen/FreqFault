@@ -6,8 +6,8 @@ stage: finetune
 model_arch: GPT4TS
 model_size: base
 
-pretrain_data_dir: /home/xyc3090/data1/PHMFD-data-prepocessing/Process_data/
-finetune_data_dir: /home/xyc3090/data1/PHMFD-data-prepocessing/Process_data/
+pretrain_data_dir: data/Pretraining
+finetune_data_dir: data/Finetuning
 pretrain_data_ids: []
 finetune_data_ids:
   - PU

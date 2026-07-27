@@ -7,8 +7,8 @@ stage: finetune
 model_arch: FISHER
 model_size: tiny
 
-pretrain_data_dir: /home/xyc3090/data1/PHMFD-data-prepocessing/Process_data/
-finetune_data_dir: /home/xyc3090/data1/PHMFD-data-prepocessing/Process_data/
+pretrain_data_dir: data/Pretraining
+finetune_data_dir: data/Finetuning
 
 window_seconds: 1.0
 unifault_resample_len: 0

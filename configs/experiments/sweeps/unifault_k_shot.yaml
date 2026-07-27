@@ -1,4 +1,4 @@
-# Unifault multi-run sweep.
+# UniFault multi-run sweep.
 # Run with:
 #   python main.py --sweep_config configs/experiments/sweeps/unifault_k_shot.yaml
 #
@@ -23,7 +23,7 @@ base:
   pretrained_checkpoint: best
 experiments:
   # - name: unifault_default_tiny_1shot_seed42
-  #   overrides: 
+  #   overrides:
   #     seed: 42
   #     model_size: tiny
   #     finetune_shot: 1
@@ -44,7 +44,7 @@ experiments:
   #     pretrained_path: "log/unifault/unifault_default_tiny_seed44-dcda3f98/pretrain/best_pretrain.pt"
 
   - name: unifault_knn_5shot_tiny_seed42
-    overrides: 
+    overrides:
       seed: 42
       model_size: tiny
       finetune_shot: 5
@@ -69,7 +69,7 @@ experiments:
       pretrained_path: "log/unifault/unifault_default_tiny_seed44-dcda3f98/pretrain/best_pretrain.pt"
 
   - name: unifault_knn_5shot_small_seed42
-    overrides: 
+    overrides:
       seed: 42
       model_size: small
       finetune_shot: 5
@@ -93,7 +93,7 @@ experiments:
       knn_neighbors: 3
       pretrained_path: "log/unifault/unifault_default_seed44-29ba4a4a/pretrain/best_pretrain.pt"
   # - name: unifault_default_tiny_10shot_seed42
-  #   overrides: 
+  #   overrides:
   #     seed: 42
   #     model_size: tiny
   #     finetune_shot: 10
@@ -113,7 +113,6 @@ experiments:
   #     model_size: tiny
   #     finetune_shot: 10
   #     pretrained_path: "log/unifault/unifault_default_tiny_seed44-dcda3f98/pretrain/best_pretrain.pt"
-
 
 
 

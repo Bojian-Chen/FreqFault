@@ -26,7 +26,7 @@ experiments:
   #   overrides: {}
 
   # - name: base_sample_minmax
-  #   overrides: 
+  #   overrides:
   #     time_data_normalize: sample_minmax
   #     freq_data_normalize: sample_minmax
 

@@ -84,7 +84,7 @@ experiments:
       freq_max_bins: 900
       seed: 44
       pretrain_batch_size: 64
-      
+
   # - name: sens_freq_bins_900
   #   overrides:
   #     freq_max_bins: 900

@@ -7,8 +7,8 @@
 stage: all
 model_arch: timefreq
 
-pretrain_data_dir: /home/xyc3090/data1/PHMFD-data-prepocessing/Process_data/
-finetune_data_dir: /home/xyc3090/data1/PHMFD-data-prepocessing/Process_data/
+pretrain_data_dir: data/Pretraining
+finetune_data_dir: data/Finetuning
 pretrain_data_ids:
   - CWRU
   - FEMTO
