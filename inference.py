@@ -14,6 +14,7 @@ def build_parser():
     )
     parser.add_argument("--model-id", required=True)
     parser.add_argument("--revision", default=None)
+    parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--token", default=None)
     parser.add_argument("--cache-dir", default=None)
     parser.add_argument("--local-files-only", action="store_true")
@@ -87,6 +88,8 @@ def run(args):
         raise ValueError("batch-size must be > 0")
     array = _load_array(args.input, args.input_key)
     samples = _samples_from_layout(array, args.input_layout)
+    if not samples:
+        raise ValueError("Input must contain at least one sample")
     model, config = load_model(
         args.model_id,
         revision=args.revision,
@@ -100,11 +103,10 @@ def run(args):
     model = model.to(device).eval()
     processor = PHMFDProcessor(config)
 
-    outputs = {
-        "features": [],
-        "time_features": [],
-        "frequency_features": [],
-    }
+    torch.manual_seed(args.seed)
+    outputs = {"features": []}
+    if config.model_arch == "timefreq":
+        outputs.update({"time_features": [], "frequency_features": []})
     if model.head is not None:
         outputs["logits"] = []
 
@@ -112,17 +114,17 @@ def run(args):
         for start in range(0, len(samples), args.batch_size):
             batch = processor(samples[start:start + args.batch_size])
             batch = _to_device(batch, device)
-            time_features, frequency_features = model.branch_features(batch)
-            if model.fusion_mode == "concat":
-                features = torch.cat(
-                    [time_features, frequency_features],
-                    dim=1,
-                )
+            if config.model_arch == "timefreq":
+                time_features, frequency_features = model.branch_features(batch)
+                if model.fusion_mode == "concat":
+                    features = torch.cat([time_features, frequency_features], dim=1)
+                else:
+                    features = model.fusion(time_features, frequency_features)
+                outputs["time_features"].append(time_features.cpu())
+                outputs["frequency_features"].append(frequency_features.cpu())
             else:
-                features = model.fusion(time_features, frequency_features)
+                features = model(batch)
             outputs["features"].append(features.cpu())
-            outputs["time_features"].append(time_features.cpu())
-            outputs["frequency_features"].append(frequency_features.cpu())
             if model.head is not None:
                 outputs["logits"].append(model.predict(features).cpu())
 

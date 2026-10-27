@@ -1,7 +1,7 @@
 # PHMFD Inference
 
-这是 PHMFD 的纯推理分支，用于从 Hugging Face Hub 加载已发布的 TimeFreq
-权重并提取时域、频域及融合特征。
+这是 PHMFD 的纯推理分支，用于从 Hugging Face Hub 加载已发布的 TimeFreq、UniFault 和 TF-ProFM
+权重并提取 backbone 特征。
 
 本分支不包含预训练、微调、优化器、损失函数、训练数据管线或实验 sweep
 代码，也不提供任何参数更新入口。权重请在私有训练分支完成导出后上传到
@@ -83,9 +83,9 @@ python inference.py \
 
 输出 `.npz` 包含：
 
-- `features`：时域与频域融合后的 backbone 特征；
-- `time_features`：时域分支特征；
-- `frequency_features`：频域分支特征；
+- `features`：backbone 特征（UniFault 为 token 均值，TF-ProFM 为通道均值）；
+- `time_features`：仅 TimeFreq 输出时域分支特征；
+- `frequency_features`：仅 TimeFreq 输出频域分支特征；
 - `logits`：仅当 Hub 权重包含分类头时写出。
 
 ## Python API
@@ -108,7 +108,7 @@ with torch.inference_mode():
     features = model(batch)
 ```
 
-同一 batch 内样本可以变长，但通道数必须一致。处理器会按 `config.json`
+TimeFreq 同一 batch 内样本可以变长，但通道数必须一致。处理器会按 `config.json`
 完成归一化、FFT、非 DC 频点截取、tail statistics 和 padding，确保预处理与
 发布权重一致。
 
@@ -120,3 +120,37 @@ python -m pytest -q
 ```
 
 纯前向 smoke test 不需要下载数据集或访问 Hugging Face。
+
+## UniFault / TF-ProFM 预训练权重
+
+| 仓库 | 特征维度 | 输入处理 |
+| --- | --- | --- |
+| [bojian1/UniFault-tiny](https://huggingface.co/bojian1/UniFault-tiny) | 128 | 重采样到 1024 点，逐通道 min-max |
+| [bojian1/UniFault-small](https://huggingface.co/bojian1/UniFault-small) | 256 | 重采样到 1024 点，逐通道 min-max |
+| [bojian1/TF-ProFM](https://huggingface.co/bojian1/TF-ProFM) | 4096 | 短输入重采样、长输入截取前 2048 点，逐通道 z-score |
+
+以上是本项目实现对应的预训练权重。每个仓库默认使用 seed 42，另提供
+`seed-42`、`seed-43`、`seed-44` revision。来源为 `main` 的 `log` 目录中的
+`best_pretrain.pt`（排除 UniFault 的 `old` 历史实验）。配置来自 checkpoint 内的
+原始参数，不使用后续微调可能覆盖的运行目录配置。
+来源路径、SHA256、训练代码 commit 及验证结果见仓库 `provenance.json`，
+本地发布清单见 [published_checkpoints.json](docs/published_checkpoints.json)。
+
+```bash
+python inference.py --model-id bojian1/UniFault-small \
+  --input samples.npy --output unifault_features.npz
+python inference.py --model-id bojian1/TF-ProFM --revision seed-43 \
+  --input samples.npy --output tf_profm_features.npz --seed 42
+```
+
+加载器通过 `config.json` 的 `model_arch` 自动选择模型。所有模型的 `forward`
+统一返回 `[B, D]` 特征；发布的预训练权重不含故障分类头，因此不输出 `logits`。
+UniFault 的对比投影 `head` 已在导出时移除；TF-ProFM 的 `instance_head` 和
+`cluster_head` 已移除，加载器也兼容忽略这两个预训练专用头。
+推理分支仍仅接受 `config.json` + `model.safetensors`，不加载 `.pt` 文件。
+
+UniFault 输入通道数必须与配置一致（以上权重为单通道）。处理器先逐样本统一
+长度，再归一化，避免对 padding 做特征提取。TF-ProFM 保留原实现的随机 patch
+采样，CLI `--seed` 默认 42；复现需保持设备、batch size、输入顺序和 seed 一致。
+训练权重的 revision seed 与推理随机 seed 是两个独立参数。Python API 可在
+前向前调用 `torch.manual_seed(42)`。

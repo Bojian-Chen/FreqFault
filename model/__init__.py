@@ -1,3 +1,5 @@
+from model.unifault import UniFaultBackbone
+from model.tf_profm import TFProFMBackbone
 from model.config import PHMFDConfig
 from model.hub import load_model
 from model.preprocessing import PHMFDProcessor
@@ -8,4 +10,6 @@ __all__ = [
     "PHMFDProcessor",
     "TimeFrequencyBackbone",
     "load_model",
+    "UniFaultBackbone",
+    "TFProFMBackbone",
 ]
