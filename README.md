@@ -1,6 +1,6 @@
-# PHMFD Inference
+# FreqFault Inference
 
-这是 PHMFD 的纯推理分支，用于从 Hugging Face Hub 加载已发布的 TimeFreq、UniFault 和 TF-ProFM
+这是 FreqFault 的纯推理分支，用于从 Hugging Face Hub 加载已发布的 TimeFreq、UniFault 和 TF-ProFM
 权重并提取 backbone 特征。
 
 本分支不包含预训练、微调、优化器、损失函数、训练数据管线或实验 sweep
@@ -125,11 +125,13 @@ python -m pytest -q
 
 | 仓库 | 特征维度 | 输入处理 |
 | --- | --- | --- |
-| [bojian1/UniFault-tiny](https://huggingface.co/bojian1/UniFault-tiny) | 128 | 重采样到 1024 点，逐通道 min-max |
-| [bojian1/UniFault-small](https://huggingface.co/bojian1/UniFault-small) | 256 | 重采样到 1024 点，逐通道 min-max |
+| [bojian1/UniFault-Lite](https://huggingface.co/bojian1/UniFault-Lite) | 128 | 重采样到 1024 点，逐通道 min-max |
+| [bojian1/UniFault-Base](https://huggingface.co/bojian1/UniFault-Base) | 256 | 重采样到 1024 点，逐通道 min-max |
 | [bojian1/TF-ProFM](https://huggingface.co/bojian1/TF-ProFM) | 4096 | 短输入重采样、长输入截取前 2048 点，逐通道 z-score |
 
-以上是本项目实现对应的预训练权重。每个仓库默认使用 seed 42，另提供
+UniFault-Lite 对应原 tiny 权重（128 维、4 个注意力头、4 层），
+UniFault-Base 对应原 small 权重（256 维、8 个注意力头、8 层）。
+每个仓库默认使用 seed 42，另提供
 `seed-42`、`seed-43`、`seed-44` revision。来源为 `main` 的 `log` 目录中的
 `best_pretrain.pt`（排除 UniFault 的 `old` 历史实验）。配置来自 checkpoint 内的
 原始参数，不使用后续微调可能覆盖的运行目录配置。
@@ -137,7 +139,7 @@ python -m pytest -q
 本地发布清单见 [published_checkpoints.json](docs/published_checkpoints.json)。
 
 ```bash
-python inference.py --model-id bojian1/UniFault-small \
+python inference.py --model-id bojian1/UniFault-Base \
   --input samples.npy --output unifault_features.npz
 python inference.py --model-id bojian1/TF-ProFM --revision seed-43 \
   --input samples.npy --output tf_profm_features.npz --seed 42
